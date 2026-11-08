@@ -371,6 +371,12 @@ Mobile cameras / tripods are not in the Datakam base and are not supported (they
 
 Screen is 640×172. Coordinates are the top-left corner of each element.
 
+Interactive map with the real firmware masks and object borders:
+[docs/hud_layout.html](docs/hud_layout.html). Click an object to copy its id
+(the variable name from `hud_mockup.c`) and highlight its table row; click a row
+to highlight the object, Alt+click — the object underneath.
+Regenerate with `python3 tools/gen_hud_layout.py`, check with `--check`.
+
 | Element | x, y | Size | Font / image |
 |---|---|---|---|
 | Speed limit sign | 68, 2 | 64 circle, 7 ring | `hud_font_sign2` (2 digits), `hud_font_sign3` (3 digits) |
@@ -386,6 +392,11 @@ Screen is 640×172. Coordinates are the top-left corner of each element.
 | ACC / limiter speed | 102, 146 | — | `hud_font_small` |
 | Traffic jam assist | 146, 148 | 40×22 | `img_traffic_jam` |
 | Turn signals | 2, 119 and 592, 119 | 46×46 | outline + fill, on top of everything |
+
+Alignment: `x, y` is the top-left corner of the object; text is aligned inside
+a fixed width (right — speed, gear, route; center — distance to manoeuvre and
+exit number; left — tank, ACC speed, camera distance). Sign and camera digits
+are centered in their parent with `lv_obj_center`.
 
 Width of N digits of the speed font at digit height H: `H × N × 0.967`
 (Montserrat Bold tabular digits: advance 700 at a height of 724 units).

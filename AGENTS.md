@@ -45,6 +45,40 @@ It only listens to the car CAN bus via a BLE sniffer/gateway or its onboard TWAI
 - The font script inserts `#define LV_LVGL_H_INCLUDE_SIMPLE`; add it yourself if running `lv_font_conv` manually.
 - `arrows/arrows.bin` is a prebuilt binary; regenerate with `tools/gen_arrow_anim.py` only when source frames are available.
 
+## Interactive layout map (`docs/hud_layout.html`)
+- **AI agents — mandatory after any layout change** (coordinates, sizes, fonts, images, navigation arrows, alignment, groups):
+  1. Regenerate: `python3 tools/gen_hud_layout.py`.
+  2. Verify: `python3 tools/gen_hud_layout.py --check`.
+  3. **Show the result to the user** — open/preview `docs/hud_layout.html` (browser preview or screenshot), not just report that it was regenerated.
+  4. In the summary, name the changed ids and their new `x, y, w, h` / alignment.
+  Never finish a layout task with a stale HTML or without showing the updated map.
+- Typical layout workflow:
+  1. Open `docs/hud_layout.html`, find the object and copy its id (click the object or its table row).
+  2. Change the layout in `hud_mockup.c` (or the relevant font/image generator).
+  3. Regenerate and check:
+     ```bash
+     python3 tools/gen_hud_layout.py          # regenerate
+     python3 tools/gen_hud_layout.py --check  # exit 1 if the HTML is stale
+     ```
+  4. Re-open the HTML and verify coordinates, borders and the alignment column. When reporting a layout issue, quote the id and `x, y, w, h` plus the source line from the table.
+- Generated from the firmware sources — never hand-edit the HTML.
+- Run the generator after changing layout code (`hud_mockup.c`), fonts, `hud_images.c` or `hud_nav_images.c`. Commit the regenerated HTML together with the layout change.
+- The generator reads `#define` values, `lv_obj_set_pos/size`, parent containers, image sizes from `hud_images.c` / `hud_nav_images.c` and font line heights. Real ALPHA masks are embedded as PNG data URIs; the map is not a re-drawn approximation.
+- `docs/screens/*.png` are static renders and can lag behind the code. For layout work use `docs/hud_layout.html` as the current source of truth (after `--check` passes).
+- Coordinates are the top-left corner of each LVGL object. The **Выравнивание** column shows horizontal / vertical alignment and the mechanism: `LV_TEXT_ALIGN_*`, `lv_obj_center` (sign and camera digits), `x,y / фикс.` for icons and containers, `блок` for groups.
+- Use element ids when discussing or changing the layout: `speed_lbl`, `nav_dist_lbl`, `cm_lim`, `route_lbl`, `nav_arrow`, etc. They are the C variable names from `hud_mockup.c` and can be grepped.
+- In the HTML:
+  - click an object — copy its id and highlight its table row (the table scrolls internally, not the page);
+  - click a table row — highlight the object on the map;
+  - `Shift+click` — copy `id (name): x, y, w, h — source`;
+  - `Alt+click` — pick the object underneath when borders overlap;
+  - click empty space or `Esc` — clear selection.
+- Borders are on by default. Nested objects are drawn as one composite icon but keep their own borders; `spd_outline` and containers (`arrow_ph`, `assist_box`, `car_box`, `ps_box`) render borders only.
+- `nav_arrow` is a group of `arrow_road` + `arrow_img` (road layer + arrow layer; two LVGL objects, one visual block). The **блоки** toggle draws the group border; individual borders stay visible.
+- Do not hardcode one arrow frame size: take `img`, `x`, `y`, `road`, `rx`, `ry` from `nav_big` / `nav_small` in `hud_nav_images.c`. Different sectors have different dimensions (`img_nav_turn_12` is 71×86, `img_nav_turn_00` is 40×110); a fixed 40×110 stretches right/left turns and makes them overlap the route text.
+- The animated-arrow layer uses the real static mask from `hud_nav_images.c`: frames in `arrows.bin` need LZ4, which the generator does not require.
+- Adding a new layout element: add it to `build_elements()` (or `SYNTHETIC` if it has no `lv_obj_set_pos`), regenerate, and make sure `--check` passes. The validator fails on unknown ids, missing coordinates, duplicates and out-of-screen rectangles.
+
 ## LVGL 8 graphics pitfalls
 - Images are alpha masks; color comes from `img_recolor`.
 - `img_recolor` is ignored unless `img_recolor_opa > 0`; create images via `car_img()` in `hud_mockup.c`.
