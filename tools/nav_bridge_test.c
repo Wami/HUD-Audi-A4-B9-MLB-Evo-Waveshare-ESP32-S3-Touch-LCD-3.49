@@ -367,6 +367,31 @@ int main(void)
         CHECK(nav_bridge_speed_limit(&kph) && kph == 160, "limit: 160 km/h priority");
     }
 
+    /* Animation trigger threshold: 60 km/h -> 150 m, 90 km/h -> 300 m, linear. */
+    {
+        CHECK(nav_anim_threshold_m(0) == 150, "threshold: no speed -> 150 m");
+        CHECK(nav_anim_threshold_m(59) == 150, "threshold: 59 km/h -> 150 m");
+        CHECK(nav_anim_threshold_m(60) == 150, "threshold: 60 km/h -> 150 m");
+        CHECK(nav_anim_threshold_m(75) == 225, "threshold: 75 km/h -> 225 m");
+        CHECK(nav_anim_threshold_m(90) == 300, "threshold: 90 km/h -> 300 m");
+        CHECK(nav_anim_threshold_m(120) == 300, "threshold: above 90 -> 300 m");
+    }
+
+    /* Raw meters for the animation trigger (phone G1). */
+    {
+        reset_state(1000);
+        feed("route_right_300m", 1000);
+        HudData d = fresh_data();
+        nav_bridge_apply(&d, 1000);
+        CHECK(d.man_dist_m == 300, "man_dist_m: phone 300 m kept raw");
+
+        reset_state(1000);
+        feed("far_maneuver_70000m", 1000);
+        d = fresh_data();
+        nav_bridge_apply(&d, 1000);
+        CHECK(d.man_dist_m == 70000, "man_dist_m: far maneuver kept raw");
+    }
+
     if (failures == 0) {
         printf("PASS: nav_bridge host test\n");
         return 0;

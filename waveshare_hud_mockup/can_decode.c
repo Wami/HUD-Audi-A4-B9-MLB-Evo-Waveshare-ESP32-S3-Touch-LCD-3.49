@@ -66,6 +66,22 @@ static inline void touch(int slot)
     s_last[slot] = t;
 }
 
+/* BAP 0x12 DistanceToNextManeuver: значение x10 в единицах man_unit -> сырые метры.
+   Нужно для порога анимации стрелки (150..300 м), где единица всегда метры;
+   остальные единицы переводим приблизительно, чтобы не врать на имперских настройках. */
+static uint32_t bap_dist_m(uint32_t x10, uint8_t unit)
+{
+    switch (unit) {
+    case 0:  return x10 / 10u;                                        /* метры       */
+    case 1:  return x10 * 100u;                                       /* км x10      */
+    case 2:  return (uint32_t)((uint64_t)x10 * 9144u / 100000u);      /* ярды x10    */
+    case 3:  return (uint32_t)((uint64_t)x10 * 3048u / 100000u);      /* футы x10    */
+    case 4:  return (uint32_t)((uint64_t)x10 * 1609344u / 10000u);    /* мили x10    */
+    case 5:  return (uint32_t)((uint64_t)x10 * 402336u / 4000u);      /* 1/4 мили x10 */
+    default: return 0;
+    }
+}
+
 /* Максимальная пауза между кадрами скорости с прошлого вызова (и сброс) */
 uint32_t hud_data_take_speed_gap_max(void)
 {
@@ -392,6 +408,7 @@ static void bap_message(uint16_t hdr, const uint8_t *p, uint16_t n)
             if (p[7] & 0x01) {
                 s_data.man_dist_x10 = le32(p);
                 s_data.man_unit     = p[4];
+                s_data.man_dist_m   = bap_dist_m(s_data.man_dist_x10, s_data.man_unit);
                 s_data.bargraph     = p[5] ? (p[6] > 100 ? 100 : p[6]) : 0xFF;
                 touch(S_MDIST);
             } else {

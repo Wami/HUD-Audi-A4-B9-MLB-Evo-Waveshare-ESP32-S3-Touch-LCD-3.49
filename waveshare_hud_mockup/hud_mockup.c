@@ -49,7 +49,7 @@ LV_FONT_DECLARE(hud_font_gear);   /* режим КП, ~15 px: P R N D S M E Offr
 LV_FONT_DECLARE(hud_font_route);  /* дистанция камеры и манёвра, ~19 px: 0-9 : . km h mi ft км м ч */
 LV_FONT_DECLARE(hud_font_small);  /* скорость ACC / лимитера, знак 2 цифры, ~18 px   */
 LV_FONT_DECLARE(hud_font_sign2);  /* знак 2 цифры, Roboto Condensed Bold, ~28 px     */
-LV_FONT_DECLARE(hud_font_sign3);  /* знак 3 цифры, Roboto Condensed Bold, ~21 px     */
+LV_FONT_DECLARE(hud_font_sign3);  /* знак 3 цифры, Roboto Condensed Bold, ~25 px     */
 LV_FONT_DECLARE(hud_font_menu);   /* меню настроек: латиница + кириллица, 20 px      */
 LV_FONT_DECLARE(hud_font_fuel);   /* заправка и маршрут, 22 px: 0-9 . L л g a l : к м f t i m h ч */
 
@@ -80,7 +80,7 @@ extern "C" {
 #define C_SWA        0xff2020   /* Side Assist                     */
 #define C_SIGN_RED   0xcc0000
 #define SIGN_D       64    /* диаметр знака         */
-#define SIGN_RING    7     /* толщина красного кольца */
+#define SIGN_RING    2     /* толщина белого кольца (тонкое) */
 /* Островки внимания: ACC слева, скорость в центре, навигация справа.
    ACC/LKA: видимый значок внизу контейнера 64x114; сверху запас 60 px
    под ход машинки впереди по дистанции (MQB, ACC_Abstandsindex). */
@@ -93,8 +93,12 @@ extern "C" {
 #define ACC_LEAD_CURVE_P  1.8862f /* степень: 20->0, 500->15, 1021->60      */
 #define ACC_LEAD_SLEW_PX  4       /* плавно: до 4 px за тик 50 мс          */
 #define ACC_LEAD_JUMP_IDX 50      /* скачок > 50 ед. за тик — новая цель   */
-#define SPEED_X      182   /* левый край блока скорости (3 цифры: 194..438) */
+#define SPEED_X      182   /* зона блока скорости: заправка, передача, связь, бар */
 #define SPEED_W      256
+/* Надпись скорости: правый край 438, ширина трёх цифр = 3×81 px = 243,
+   +1 px запас. Раньше бокс был 256 и держал 13 px пустого места слева. */
+#define SPEED_TXT_X  194
+#define SPEED_TXT_W  244
 #define NAV_X        448   /* левый край области навигации 192 px            */
 #define NAV_TOP_Y    1     /* верх строки дистанции/следующего манёвра       */
 #define C_SIGN_WARN  0xff8080
@@ -204,6 +208,27 @@ static void set_img_color(lv_obj_t *o, uint32_t hex)
         lv_obj_set_style_img_recolor(o, c, 0);
 }
 
+/* Плавное смешение цвета a -> b (t в 0..1) — для заливки знака при превышении. */
+static uint32_t lerp_color(uint32_t a, uint32_t b, float t)
+{
+    int ar = (int)((a >> 16) & 0xFF), ag = (int)((a >> 8) & 0xFF), ab = (int)(a & 0xFF);
+    int br = (int)((b >> 16) & 0xFF), bg = (int)((b >> 8) & 0xFF), bb = (int)(b & 0xFF);
+    int r = ar + (int)((br - ar) * t + 0.5f);
+    int g = ag + (int)((bg - ag) * t + 0.5f);
+    int bl = ab + (int)((bb - ab) * t + 0.5f);
+    return ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)bl;
+}
+
+/* Доля допуска превышения (0 = начало проявления на HUD_OVERSPEED_START %,
+   1 = полный допуск 100 %; < 0 — ниже порога). Совпадает с обводкой скорости. */
+static float overspeed_k(float speed_kmh, float lim_kmh, float tol)
+{
+    if (lim_kmh <= 0.0f) return -1.0f;
+    float t = tol > 0.0f ? tol : 0.001f;   /* допуск 0 — красный при любом превышении */
+    float st = HUD_OVERSPEED_START / 100.0f;
+    return ((speed_kmh - lim_kmh) / t - st) / (1.0f - st);
+}
+
 static const char *gear_text(uint8_t g)
 {
     switch (g) {
@@ -262,14 +287,14 @@ static void cams_build(lv_obj_t *scr)
     cm_disc = lv_obj_create(cm_sq);                     /* круглый знак ограничения камеры */
     lv_obj_set_size(cm_disc, 52, 52); lv_obj_set_pos(cm_disc, 6, 6);
     lv_obj_set_style_radius(cm_disc, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(cm_disc, lv_color_white(), 0);
-    lv_obj_set_style_border_color(cm_disc, lv_color_hex(C_SIGN_RED), 0);
-    lv_obj_set_style_border_width(cm_disc, 6, 0);
+    lv_obj_set_style_bg_color(cm_disc, lv_color_black(), 0);
+    lv_obj_set_style_border_color(cm_disc, lv_color_hex(C_LABEL_GRAY), 0);
+    lv_obj_set_style_border_width(cm_disc, 2, 0);
     lv_obj_set_style_pad_all(cm_disc, 0, 0);
     lv_obj_clear_flag(cm_disc, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     cm_lim = lv_label_create(cm_disc);  lv_label_set_text(cm_lim, "");
     lv_obj_set_style_text_font(cm_lim, &hud_font_sign2, 0);
-    lv_obj_set_style_text_color(cm_lim, lv_color_black(), 0);
+    lv_obj_set_style_text_color(cm_lim, lv_color_white(), 0);
     lv_obj_center(cm_lim);
 
     cm_eye = car_img(scr, &img_cam_icon, 72, 70, C_YELLOW);   /* значок камеры со вспышкой под знаком */
@@ -373,8 +398,13 @@ static bool cams_update(uint32_t now, const HudData *d, uint16_t *lim_for_speed)
     set_text(cm_lim, b); lv_obj_center(cm_lim);
 
     bool over = h.limit && d->speed_kmh > h.limit + g_tol;
-    bool ph   = over && (now % 400) < 200;
-    set_bg_color(cm_disc, ph ? C_SIGN_WARN : 0xffffff);
+    uint32_t cf = 0x000000;
+    if (h.limit && (d->valid & V_SPEED)) {
+        float k = overspeed_k((float)d->speed_kmh, (float)h.limit, (float)g_tol);
+        if (k >= 1.0f)          cf = ((now % 500) < 250) ? HUD_OVERSPEED_COLOR : 0x000000;
+        else if (k > 0.0f)      cf = lerp_color(0x000000, HUD_OVERSPEED_COLOR, k);
+    }
+    set_bg_color(cm_disc, cf);
     lv_obj_set_style_img_recolor(cm_eye, lv_color_hex(over ? 0xff3030 : C_YELLOW), 0);
 
     if (h.idx != beeped) {                              /* новая камера */
@@ -766,24 +796,45 @@ static void update_brightness(const HudData *d, uint32_t now)
 /* ============================================================================
    Обновление экрана — lv_timer, 50 мс, внутри задачи LVGL (под мьютексом)
    ========================================================================== */
-/* Анимация стрелки: цикл всех кадров манёвра за HUD_ANIM_PERIOD_MS по кругу. Кадр выбирается по времени; зовётся и из
-   hud_update_cb (50 мс), и из быстрого таймера anim_timer_cb (16 мс) — иначе кадры привязаны к сетке 50 мс и идут рывками. */
+/* Анимация стрелки. Пока манёвр дальше порога — показываем последний кадр неподвижно (покой);
+   когда дистанция вошла в порог (150..300 м по скорости) — все кадры манёвра идут по кругу за
+   HUD_ANIM_PERIOD_MS до конца манёвра. Кадр выбирается по времени; зовётся и из hud_update_cb
+   (50 мс), и из быстрого таймера anim_timer_cb (16 мс) — иначе кадры привязаны к сетке 50 мс. */
 static int      g_anim_run = -1;                 /* индекс играющей анимации или -1 (пишет hud_update_cb) */
-static int      an_la = -1, an_lf = -1;
+static int      an_play = -1;                    /* анимация, которая сейчас играет (старт цикла с кадра 0); -1 — покой */
+static int      an_disp = -1, an_disp_fr = -1;   /* что сейчас стоит в anim_img (кэш, чтобы не дёргать LVGL) */
 static uint32_t an_t0;
 
+/* показать конкретный кадр; true — кадр уже/теперь на экране */
+static bool anim_show(int aidx, int fr)
+{
+    if (aidx == an_disp && fr == an_disp_fr) return true;
+    const lv_img_dsc_t *fd = hud_anim_frame(aidx, fr);
+    if (!fd) { an_disp = -1; an_disp_fr = -1; return false; }
+    lv_img_set_src(anim_img, fd);
+    an_disp = aidx; an_disp_fr = fr;
+    return true;
+}
+
+/* игра: цикл всех кадров; на смене манёвра/входе в игру — с первого кадра */
 static bool anim_step(int aidx, uint32_t tnow)
 {
     int nf = hud_anim_frames(aidx);
     if (nf <= 0) return false;
-    if (aidx != an_la) an_t0 = tnow;                                      /* смена манёвра — цикл с первого кадра */
+    if (aidx != an_play) { an_t0 = tnow; an_play = aidx; }
     int fr = (int)((((tnow - an_t0) % HUD_ANIM_PERIOD_MS) * (uint32_t)nf) / HUD_ANIM_PERIOD_MS);
-    if (aidx == an_la && fr == an_lf) return true;
-    const lv_img_dsc_t *fd = hud_anim_frame(aidx, fr);
-    if (!fd) { an_la = -1; an_lf = -1; return false; }
-    lv_img_set_src(anim_img, fd);
-    an_la = aidx; an_lf = fr;
-    return true;
+    return anim_show(aidx, fr);
+}
+
+/* покой: неподвижный кадр HUD_ANIM_REST_FRAME (отрицательный — от конца: -1 = последний) */
+static bool anim_rest(int aidx)
+{
+    int nf = hud_anim_frames(aidx);
+    if (nf <= 0) return false;
+    int fr = HUD_ANIM_REST_FRAME < 0 ? nf + HUD_ANIM_REST_FRAME : HUD_ANIM_REST_FRAME;
+    if (fr < 0) fr = 0;
+    if (fr > nf - 1) fr = nf - 1;
+    return anim_show(aidx, fr);
 }
 
 static void anim_timer_cb(lv_timer_t *t)
@@ -1158,9 +1209,20 @@ static void hud_update_cb(lv_timer_t *t)
 #endif
     }
     if (smode != SIGN_HIDE) {
-        bool warn_ph = HUD_SIGN_WARN_FLASH && d.sign_warn && (now % 500) < 250;
-        set_bg_color(sign_obj, warn_ph ? C_SIGN_WARN : 0xffffff);
-        set_border_color(sign_obj, (smode == SIGN_LIMIT || smode == SIGN_NOOVT) ? C_SIGN_RED : C_GRAY);
+        /* Заливка: чёрная. На MQB — плавно краснеет по превышению (как обводка скорости),
+           на 100 % допуска — мигает. На MLB — прежнее розовое мигание по VZE_Warnung. */
+        uint32_t fill = 0x000000;
+#if HUD_PLATFORM == HUD_PLATFORM_MQB
+        if (smode == SIGN_LIMIT && lim_kmh_for_speed && (d.valid & V_SPEED)) {
+            float k = overspeed_k((float)d.speed_kmh, (float)lim_kmh_for_speed, (float)g_tol);
+            if (k >= 1.0f)          fill = ((now % 500) < 250) ? HUD_OVERSPEED_COLOR : 0x000000;
+            else if (k > 0.0f)      fill = lerp_color(0x000000, HUD_OVERSPEED_COLOR, k);
+        }
+#else
+        if (HUD_SIGN_WARN_FLASH && d.sign_warn && (now % 500) < 250) fill = C_SIGN_WARN;
+#endif
+        set_bg_color(sign_obj, fill);
+        set_border_color(sign_obj, C_LABEL_GRAY);
         vis(sign_end_line, smode == SIGN_END);
         vis(sign_car_l, smode == SIGN_NOOVT);
         vis(sign_car_r, smode == SIGN_NOOVT);
@@ -1169,13 +1231,10 @@ static void hud_update_cb(lv_timer_t *t)
         } else {
             snprintf(buf, sizeof buf, "%u", sval);
             set_text(sign_lbl, buf);
-            if (smode == SIGN_RAW) {
-                set_font(sign_lbl, LV_FONT_DEFAULT);
-                set_text_color(sign_lbl, C_GRAY);
-            } else {
-                set_font(sign_lbl, sval >= 100 ? &hud_font_sign3 : &hud_font_sign2);
-                set_text_color(sign_lbl, 0x000000);
-            }
+            /* Сырой (нераспознанный) код — тем же шрифтом знака, что и обычные
+               ограничения (размер как у «70»), но серым: цвет помечает «нет в таблице». */
+            set_font(sign_lbl, sval >= 100 ? &hud_font_sign3 : &hud_font_sign2);
+            set_text_color(sign_lbl, smode == SIGN_RAW ? C_GRAY : 0xffffff);
             lv_obj_center(sign_lbl);
         }
     }
@@ -1193,13 +1252,9 @@ static void hud_update_cb(lv_timer_t *t)
     {
         int opa = 0;
         if (lim_kmh_for_speed && (d.valid & V_SPEED) && !lv_obj_has_flag(speed_lbl, LV_OBJ_FLAG_HIDDEN)) {
-            float ex = (float)d.speed_kmh - (float)lim_kmh_for_speed;
-            float tol = g_tol > 0 ? (float)g_tol : 0.001f;                /* допуск 0 — красная при любом превышении */
-            float r  = ex / tol;                                          /* доля допуска */
-            float st = HUD_OVERSPEED_START / 100.0f;
-            float k  = (r - st) / (1.0f - st);
-            if (k > 1) k = 1;
-            if (k > 0) opa = (int)(k * 255);
+            float k = overspeed_k((float)d.speed_kmh, (float)lim_kmh_for_speed, (float)g_tol);
+            if (k > 1.0f) k = 1.0f;
+            if (k > 0.0f) opa = (int)(k * 255.0f);
         }
         const char *txt_speed = lv_label_get_text(speed_lbl);
         for (int i = 0; i < 8; i++) {
@@ -1386,7 +1441,8 @@ static void hud_update_cb(lv_timer_t *t)
         vis(next_img, n2 != NULL);
     }
     vis(arrow_ph, nav);
-    bool anim_on = false;       /* true — вместо статичной стрелки показан кадр анимации из /arrows.bin (бар-граф тогда не рисуем) */
+    bool anim_on = false;       /* true — показан кадр анимации из /arrows.bin (покой или игра) */
+    bool anim_play = false;     /* true — кадры сменяются (игра); false — последний кадр неподвижно (покой) */
     if (nav && ni != NULL && g_anim_on && hud_anim_ready()) {
         static uint8_t am = 0xFF, ad = 0xFF; static int aidx = -1;
         if (d.man_main != am || d.man_dir != ad) {
@@ -1395,12 +1451,55 @@ static void hud_update_cb(lv_timer_t *t)
             aidx = anim_name(nm, sizeof nm, am, ad) ? hud_anim_find(nm) : -1;
         }
         if (aidx >= 0) {
-            anim_on = anim_step(aidx, now);
+            /* Порог запуска зависит от скорости (60 км/ч -> 150 м, 90 км/ч -> 300 м);
+               дистанция — в сырых метрах (G1 телефона / BAP 0x12). Вошла в порог — играем
+               до конца манёвра; иначе — неподвижный последний кадр. */
+            uint32_t thr = nav_anim_threshold_m((d.valid & V_SPEED) ? d.speed_kmh : 0);
+            bool close = (d.valid & V_MDIST) && (d.man_dist_m <= thr);
+            if (close) { anim_play = anim_step(aidx, now); anim_on = anim_play; }
+            else       { anim_on = anim_rest(aidx); }
+#if HUD_LOG_HUD
+            /* Диагностика кадра покоя: печатает смену режима/манёвра, дистанцию и выбранный кадр. */
+            {
+                static int lg_st = -2, lg_idx = -2;
+                int st = close ? 1 : 0;
+                if (st != lg_st || aidx != lg_idx) {
+                    lg_st = st; lg_idx = aidx;
+                    int nf = hud_anim_frames(aidx);
+                    int rf = HUD_ANIM_REST_FRAME < 0 ? nf + HUD_ANIM_REST_FRAME : HUD_ANIM_REST_FRAME;
+                    arduino_printf("[anim] %s aidx=%d nf=%d rest=%d dist=%lu thr=%lu\n",
+                                   close ? "play" : "rest", aidx, nf, rf,
+                                   (unsigned long)d.man_dist_m, (unsigned long)thr);
+                }
+            }
+#endif
+        } else {
+#if HUD_LOG_HUD
+            static uint8_t lg_m = 0xFE, lg_d = 0xFE;
+            if (d.man_main != lg_m || d.man_dir != lg_d) {
+                lg_m = d.man_main; lg_d = d.man_dir;
+                arduino_printf("[anim] no frame for main=0x%02X dir=0x%02X\n", d.man_main, d.man_dir);
+            }
+#endif
         }
-        g_anim_run = anim_on ? aidx : -1;
+        g_anim_run = anim_play ? aidx : -1;
     } else {
         g_anim_run = -1;
+#if HUD_LOG_HUD
+        /* Почему анимация не показывается: 0 нет навигации, 1 нет стрелки манёвра,
+           2 выключена в меню (g_anim_on), 3 нет /arrows.bin. */
+        {
+            static int lg_why = -99;
+            int why = !nav ? 0 : (ni == NULL) ? 1 : !g_anim_on ? 2 : !hud_anim_ready() ? 3 : 4;
+            if (why != lg_why) {
+                lg_why = why;
+                arduino_printf("[anim] off why=%d nav=%d ni=%d on=%d ready=%d\n",
+                               why, nav, ni != NULL, (int)g_anim_on, (int)hud_anim_ready());
+            }
+        }
+#endif
     }
+    if (!anim_play) an_play = -1;      /* вышли из игры — при следующем запуске цикл с кадра 0 */
     vis(anim_img, anim_on);
     if (nav) {
         static const NavImg *ni_last = NULL;
@@ -2170,13 +2269,13 @@ void build_hud_mockup(void)
     lv_obj_set_size(sign_obj, SIGN_D, SIGN_D);
     lv_obj_set_pos(sign_obj, LX + 68, 2);
     lv_obj_set_style_radius(sign_obj, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(sign_obj, lv_color_white(), 0);
-    lv_obj_set_style_border_color(sign_obj, lv_color_hex(0xcc0000), 0);
+    lv_obj_set_style_bg_color(sign_obj, lv_color_black(), 0);
+    lv_obj_set_style_border_color(sign_obj, lv_color_hex(C_LABEL_GRAY), 0);
     lv_obj_set_style_border_width(sign_obj, SIGN_RING, 0);
     lv_obj_clear_flag(sign_obj, LV_OBJ_FLAG_SCROLLABLE);
     sign_lbl = lv_label_create(sign_obj);
     lv_label_set_text(sign_lbl, "");
-    lv_obj_set_style_text_color(sign_lbl, lv_color_black(), 0);
+    lv_obj_set_style_text_color(sign_lbl, lv_color_white(), 0);
     lv_obj_center(sign_lbl);
     /* диагональ "конец ограничения" (координаты в круге 55x55, pad 0) */
     {
@@ -2184,13 +2283,15 @@ void build_hud_mockup(void)
         sign_end_line = lv_line_create(sign_obj);
         lv_line_set_points(sign_end_line, end_pts, 2);
         lv_obj_set_style_line_width(sign_end_line, 4, 0);
-        lv_obj_set_style_line_color(sign_end_line, lv_color_hex(C_GRAY), 0);
+        lv_obj_set_style_line_color(sign_end_line, lv_color_white(), 0);
         lv_obj_set_pos(sign_end_line, 0, 0);
         lv_obj_add_flag(sign_end_line, LV_OBJ_FLAG_HIDDEN);
     }
-    /* «обгон запрещён»: левая машина красная, правая чёрная (знак 3.20) */
-    sign_car_l = car_img(sign_obj, &img_sign_car, (SIGN_D - 38) / 2,      (SIGN_D - 15) / 2, C_SIGN_RED);
-    sign_car_r = car_img(sign_obj, &img_sign_car, (SIGN_D - 38) / 2 + 20, (SIGN_D - 15) / 2, 0x000000);
+    /* «обгон запрещён»: левая машина красная, правая белая (знак 3.20).
+       Машины перекрываются, как на реальном знаке: ширина 18 px, смещение 14 px
+       (перекрытие 4 px), пара центрирована в круге. */
+    sign_car_l = car_img(sign_obj, &img_sign_car, (SIGN_D - 32) / 2,      (SIGN_D - 15) / 2, C_SIGN_RED);
+    sign_car_r = car_img(sign_obj, &img_sign_car, (SIGN_D - 32) / 2 + 14, (SIGN_D - 15) / 2, 0xffffff);
     lv_obj_add_flag(sign_car_l, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(sign_car_r, LV_OBJ_FLAG_HIDDEN);
     lv_obj_set_style_pad_all(sign_obj, 0, 0);
@@ -2390,7 +2491,7 @@ void build_hud_mockup(void)
     int RX = 64;
 
     /* Скорость: фиксированная ширина под 3 цифры, выравнивание вправо,
-       правый край = 182 + 256 = 438. */
+       правый край = 194 + 244 = 438. */
     /* обводка цифр скорости: 8 копий текста со сдвигом, под основной надписью
        (толщина — HUD_OVERSPEED_WIDTH_PX, по диагоналям ~2/3 от неё) */
     {
@@ -2406,8 +2507,8 @@ void build_hud_mockup(void)
             lv_obj_set_style_text_color(o, lv_color_hex(C_OVERSPEED), 0);
             lv_obj_set_style_text_align(o, LV_TEXT_ALIGN_RIGHT, 0);
             lv_label_set_long_mode(o, LV_LABEL_LONG_CLIP);
-            lv_obj_set_width(o, SPEED_W);
-            lv_obj_set_pos(o, SPEED_X + off[i][0], 28 + off[i][1]);
+            lv_obj_set_width(o, SPEED_TXT_W);
+            lv_obj_set_pos(o, SPEED_TXT_X + off[i][0], 28 + off[i][1]);
             lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
             spd_outline[i] = o;
         }
@@ -2419,8 +2520,8 @@ void build_hud_mockup(void)
     lv_obj_set_style_text_color(speed_lbl, lv_color_white(), 0);
     lv_obj_set_style_text_align(speed_lbl, LV_TEXT_ALIGN_RIGHT, 0);
     lv_label_set_long_mode(speed_lbl, LV_LABEL_LONG_CLIP);
-    lv_obj_set_width(speed_lbl, SPEED_W);
-    lv_obj_set_pos(speed_lbl, SPEED_X, 28);
+    lv_obj_set_width(speed_lbl, SPEED_TXT_W);
+    lv_obj_set_pos(speed_lbl, SPEED_TXT_X, 28);
     lv_obj_add_flag(speed_lbl, LV_OBJ_FLAG_HIDDEN);
 
     /* Режим КП — над скоростью, серым, правый край по цифрам скорости

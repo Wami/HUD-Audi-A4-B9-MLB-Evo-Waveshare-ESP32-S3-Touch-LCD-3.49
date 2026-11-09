@@ -317,7 +317,7 @@ class IconStore:
 # Картинка и цвет для элементов (цвет — как img_recolor в прошивке).
 ICON_MAP = {
     "sign_car_l": ("img_sign_car", "#cc0000"),
-    "sign_car_r": ("img_sign_car", "#000000"),
+    "sign_car_r": ("img_sign_car", "#ffffff"),
     "cm_eye": ("img_cam_icon", "#ffcc00"),
     "as_line_l": ("img_assist_line_l", "#4ad94a"),
     "as_line_r": ("img_assist_line_r", "#4ad94a"),
@@ -597,15 +597,15 @@ def build_elements(L: Layout) -> list[dict]:
     sw, sh = L.first_size("sign_obj")
     add(synth("sign_lbl", "Цифры на знаке", "text", sx, sy, sw, sh,
               "sign", 31, sample="100", font=28, align="center", valign="center",
-              pos_mode="center_parent", color="#000000", source=L.source("sign_obj")))
+              pos_mode="center_parent", color="#ffffff", source=L.source("sign_obj")))
     add(synth("sign_end_line", "Диагональ «конец ограничения»", "line", sx + 15, sy + 15,
-              34, 34, "sign_details", 32, angle=-45, color="#888888",
+              34, 34, "sign_details", 32, angle=-45, color="#ffffff",
               source=L.source("sign_obj")))
     add(synth("sign_car_l", "«Обгон запрещён»: левая машина", "car_small",
-              sx + 13, sy + 24, 18, 15, "sign_details", 32, color="#cc0000",
+              sx + 16, sy + 24, 18, 15, "sign_details", 32, color="#cc0000",
               source=L.source("sign_car_l")))
     add(synth("sign_car_r", "«Обгон запрещён»: правая машина", "car_small",
-              sx + 33, sy + 24, 18, 15, "sign_details", 32, color="#000000",
+              sx + 30, sy + 24, 18, 15, "sign_details", 32, color="#ffffff",
               source=L.source("sign_car_r")))
 
     # ---- камера ----------------------------------------------------------
@@ -617,7 +617,7 @@ def build_elements(L: Layout) -> list[dict]:
     cw, ch = L.first_size("cm_disc")
     add(synth("cm_lim", "Лимит камеры", "text", cx, cy, cw, ch,
               "camera", 34, sample="100", font=28, align="center", valign="center",
-              pos_mode="center_parent", color="#000000", source=L.source("cm_disc")))
+              pos_mode="center_parent", color="#ffffff", source=L.source("cm_disc")))
     add(R("cm_eye", ru="Значок камеры", kind="icon_cam", layer="camera", z=34))
     add(R("cm_dist", ru="Дистанция до камеры", kind="text", layer="camera", z=34,
           sample="130 м", font=22, align="left", color="#ffcc00"))
@@ -872,9 +872,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   .el.text.align-left { justify-content: flex-start; }
   .el.zone { pointer-events: none; }
   .el.box { pointer-events: none; }
-  .el.sign { border-radius: 50%; background: #fff; border: 7px solid #cc0000; }
+  .el.sign { border-radius: 50%; background: #000; border: 2px solid #8c8c8c; }
   .el.camera_sq { background: #ffcc00; border-radius: 6px; }
-  .el.camera_disc { border-radius: 50%; background: #fff; border: 6px solid #cc0000; }
+  .el.camera_disc { border-radius: 50%; background: #000; border: 2px solid #8c8c8c; }
   .el.lane { background: rgba(74,217,74,.45); border-radius: 2px; }
   .el.arcs, .el.car_own, .el.car_front, .el.icon_cam, .el.icon_acc_set,
   .el.icon_lim, .el.icon_jam, .el.icon_fuel, .el.road, .el.arrow,

@@ -20,6 +20,7 @@
 
 #include "ble_nav_server.h"
 #include "nav_proto.h"
+#include "hud_config.h"
 
 static uint16_t s_phone_kph;
 static float s_phone_cam_m;
@@ -79,6 +80,7 @@ static void map_maneuver(HudData *data, const nav_maneuver_t *maneuver)
     data->man2_main = 0;
     data->man2_dir = 0;
     set_distance(maneuver->distance_m, &data->man_dist_x10, &data->man_unit);
+    data->man_dist_m = maneuver->distance_m;   /* сырые метры для порога анимации стрелки */
     /* Rerouting carries no distance ("route recalculation, no arrow or
        distance", spec §6.3): keep the bar hidden instead of showing it full. */
     data->bargraph = (maneuver->kind == NAV_MANEUVER_KIND_REROUTING)
@@ -189,4 +191,17 @@ bool nav_bridge_speed_limit(uint16_t *kph)
     if (s_phone_kph == 0) return false;
     if (kph != NULL) *kph = s_phone_kph;
     return true;
+}
+
+/* Distance (meters) at which the animated arrow starts, linear in speed:
+   60 km/h -> HUD_ANIM_DIST_NEAR_M, 90 km/h -> HUD_ANIM_DIST_FAR_M, clamped
+   outside the window. No speed (0) falls into the low band (150 m). */
+uint32_t nav_anim_threshold_m(uint16_t speed_kmh)
+{
+    if (speed_kmh <= HUD_ANIM_SPD_LO_KMH) return HUD_ANIM_DIST_NEAR_M;
+    if (speed_kmh >= HUD_ANIM_SPD_HI_KMH) return HUD_ANIM_DIST_FAR_M;
+    return (uint32_t)HUD_ANIM_DIST_NEAR_M +
+           (uint32_t)(speed_kmh - HUD_ANIM_SPD_LO_KMH) *
+               (uint32_t)(HUD_ANIM_DIST_FAR_M - HUD_ANIM_DIST_NEAR_M) /
+               (uint32_t)(HUD_ANIM_SPD_HI_KMH - HUD_ANIM_SPD_LO_KMH);
 }

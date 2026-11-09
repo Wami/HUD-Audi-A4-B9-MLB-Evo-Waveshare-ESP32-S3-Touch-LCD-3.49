@@ -30,6 +30,11 @@ bool nav_bridge_speed_limit(uint16_t *kph);
    the menu source is phone or both. */
 bool nav_bridge_camera(float *distance_m);
 
+/* Distance (meters) at which the animated arrow starts, as a function of speed:
+   60 km/h -> 150 m, 90 km/h -> 300 m (linear between), clamped outside the
+   window. Speed 0 (no data) uses the low band. */
+uint32_t nav_anim_threshold_m(uint16_t speed_kmh);
+
 #ifdef __cplusplus
 }
 #endif

@@ -5,7 +5,7 @@
 #define HUD_CONFIG_H
 
 /* Версия прошивки: MAJOR.MINOR.PATCH. MAJOR растёт при несовместимых изменениях (формат/логика базы камер, оповещений) и при появлении новой платформы автомобиля. */
-#define HUD_FW_VERSION "3.3.0"
+#define HUD_FW_VERSION "3.3.1"
 
 /* ---- Источник данных ----
    HUD_SRC_BLE  — сырые CAN-кадры от сниффера / BLE-гейта по BLE (протокол ACL)
@@ -35,7 +35,7 @@
 #ifndef HUD_PLATFORM
 #define HUD_PLATFORM         HUD_PLATFORM_MQB   /* ← по умолчанию MLB-Evo / default: MLB-Evo */
 #endif
-#define HUD_DATA_SOURCE      HUD_SRC_BLE
+#define HUD_DATA_SOURCE      HUD_SRC_FAKE
 #define HUD_AUTO_CAN_HOLD_MS 1000   /* AUTO: столько без кадров по CAN — переходим на BLE */
 
 /* GATT-сервер для телефонного канала навигации (protocol/spec.md v1).
@@ -160,7 +160,19 @@
 #define HUD_NAV_BAR_TOP       1      /* шкала до манёвра: 1 — вертикальная у правого края, 0 — 16 сегментов слева от стрелки */
 #define HUD_ANIM_PERIOD_MS        2000   /* один проход анимации стрелки (все кадры) по кругу, мс */
 #define HUD_ANIM_ON           1      /* анимированные стрелки включены при первом запуске (дальше — меню «Анимация стрелок»); без /arrows.bin не влияет */
+/* Порог запуска анимации стрелки по дистанции до манёвра, зависит от скорости:
+   60 км/ч и медленнее — HUD_ANIM_DIST_NEAR_M, 90 км/ч и быстрее — HUD_ANIM_DIST_FAR_M,
+   между ними линейно. Пока манёвр дальше порога — стрелка неподвижна (последний кадр);
+   вошла в порог — анимация играет до конца манёвра. */
+#define HUD_ANIM_DIST_NEAR_M      150    /* м */
+#define HUD_ANIM_DIST_FAR_M       300    /* м */
+#define HUD_ANIM_SPD_LO_KMH        60    /* км/ч */
+#define HUD_ANIM_SPD_HI_KMH        90    /* км/ч */
 #define HUD_ANIM_BAR_INVERT   1
+/* Кадр, на котором стрелка стоит неподвижно (покой), пока манёвр дальше порога.
+   Отсчёт от конца, как в Python: -1 — последний кадр (итоговая стрелка), -2 — предпоследний,
+   ... ; 0..N-1 — от начала. Значение вне диапазона прижимается к краям. */
+#define HUD_ANIM_REST_FRAME  (-8)
 #define HUD_ACCEL_BAR         0      /* бар ускорения при первом запуске (дальше — меню) */
 #define HUD_ACCEL_REF_KMH     100
 #define HUD_ACCEL_REF_SEC     9

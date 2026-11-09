@@ -147,6 +147,7 @@ typedef struct {
     uint8_t  man_raw[32];    /* сообщение 0x17 целиком, первые 32 байта (диагностика) */
     uint32_t man_dist_x10;   /* BAP 0x12                                */
     uint8_t  man_unit;       /* 0 м, 1 км, 2 ярд, 3 фут, 4 миля, 5 1/4мили */
+    uint32_t man_dist_m;     /* сырые метры до манёвра (порог анимации): BAP 0x12 и G1 телефона */
     uint8_t  bargraph;       /* 0..100, 0xFF = не показывать            */
     uint32_t dest_dist_x10;  /* BAP 0x15                                */
     uint8_t  dest_unit;
