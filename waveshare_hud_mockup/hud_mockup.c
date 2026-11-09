@@ -47,6 +47,7 @@
 LV_FONT_DECLARE(hud_font_speed);  /* скорость, цифры ~84 px                          */
 LV_FONT_DECLARE(hud_font_gear);   /* режим КП, ~15 px: P R N D S M E Offroad 1-9     */
 LV_FONT_DECLARE(hud_font_route);  /* дистанция камеры и манёвра, ~19 px: 0-9 : . km h mi ft км м ч */
+LV_FONT_DECLARE(hud_font_nav);    /* дистанция манёвра, крупнее route, ~26 px        */
 LV_FONT_DECLARE(hud_font_small);  /* скорость ACC / лимитера, знак 2 цифры, ~18 px   */
 LV_FONT_DECLARE(hud_font_sign2);  /* знак 2 цифры, Roboto Condensed Bold, ~28 px     */
 LV_FONT_DECLARE(hud_font_sign3);  /* знак 3 цифры, Roboto Condensed Bold, ~25 px     */
@@ -99,6 +100,27 @@ extern "C" {
    +1 px запас. Раньше бокс был 256 и держал 13 px пустого места слева. */
 #define SPEED_TXT_X  194
 #define SPEED_TXT_W  244
+/* Маршрут: две строки (длина + остаток времени) под цифрами скорости.
+   Блок прижат вправо и вниз (низ второй строки = 172, край экрана);
+   текст по левому краю. */
+#define ROUTE_Y      129   /* вторая строка: 129+22 = 151, низ 151+21 = 172 */
+#define ROUTE_LH      22   /* межстрочный интервал (hud_font_fuel) */
+#define ROUTE_W      120   /* ширина блока маршрута */
+#define ROUTE_X      (SPEED_TXT_X + SPEED_TXT_W - ROUTE_W + 40)   /* правый край = 478, перекрытие допустимо */
+/* Знак ограничения скорости: заезжает на блок скорости на 15 px,
+   по вертикали — по центру цифр скорости (центр 70). */
+#define SIGN_OVERLAP  15
+#define SIGN_Y        38
+/* Камера: знак ограничения остаётся сверху (как обычный знак),
+   значок камеры и дистанция — отдельной строкой под цифрами скорости, левее. */
+#define CAM_X        (SPEED_TXT_X - 40)   /* левый край знака камеры (154) */
+#define CAM_Y        38                    /* по центру цифр скорости (центр 70) */
+#define CAM_EYE_W     38   /* img_cam_icon */
+#define CAM_EYE_H     29
+#define CAM_EYE_X    (CAM_X + (SIGN_D - CAM_EYE_W) / 2)   /* по центру cm_lim (167, центр 186) */
+#define CAM_EYE_Y    118
+#define CAM_DIST_X   (CAM_EYE_X + CAM_EYE_W + 4)   /* справа от значка камеры (209) */
+#define CAM_DIST_Y   121
 #define NAV_X        448   /* левый край области навигации 192 px            */
 #define NAV_TOP_Y    1     /* верх строки дистанции/следующего манёвра       */
 #define C_SIGN_WARN  0xff8080
@@ -109,12 +131,13 @@ extern "C" {
 #define TOP_BAR_W    8           /* HUD_NAV_BAR_TOP: вертикальная полоска у правого края */
 #define TOP_BAR_H    140
 #if HUD_NAV_BAR_TOP
-#define NAV_DY       23          /* статичные стрелки ниже строки дистанции (она заканчивается на y=28) */
-#define ANIM_DY      6           /* кадр анимации 192x130: остаётся на прежнем месте */
+#define NAV_DY       36          /* статичные стрелки: ниже строки дистанции, смещены вниз к центру зоны */
+#define ANIM_DY      22          /* кадр анимации 192x130: подтянут к строке дистанции + вниз 7 px */
 #else
 #define NAV_DY       0
 #define ANIM_DY      0
 #endif
+#define ANIM_DX      (-5)        /* анимированная стрелка: влево на 5 px */
 #define C_BAR_ON     0x4a90d9
 #define C_BAR_OFF    0x333333
 
@@ -137,7 +160,8 @@ static lv_obj_t *arrow_ph, *arrow_road, *arrow_img, *arrow_lbl, *nav_dist_lbl, *
 static lv_obj_t *anim_img;                 /* анимированная стрелка из /arrows.bin (кадр на чёрном фоне) */
 static lv_obj_t *bar_seg[16];
 static lv_obj_t *top_bar, *top_fill;      /* HUD_NAV_BAR_TOP: вертикальная шкала прогресса справа */
-static lv_obj_t *route_lbl;              /* маршрут: одна строка справа под навигацией */
+static lv_obj_t *route_lbl;              /* маршрут: строка 1 (длина) под цифрами скорости */
+static lv_obj_t *route_time_lbl;         /* маршрут: строка 2 (остаток времени) */
 static lv_obj_t *speed_lbl;
 static lv_obj_t *acc_dot, *acc_speed_lbl;   /* acc_dot — значок установки скорости ACC */
 
@@ -277,7 +301,7 @@ static lv_obj_t *cm_sq, *cm_disc, *cm_lim, *cm_dist, *cm_eye;
 static void cams_build(lv_obj_t *scr)
 {
     cm_sq = lv_obj_create(scr);
-    lv_obj_set_size(cm_sq, SIGN_D, SIGN_D); lv_obj_set_pos(cm_sq, 68, 2);
+    lv_obj_set_size(cm_sq, SIGN_D, SIGN_D); lv_obj_set_pos(cm_sq, CAM_X, CAM_Y);
     lv_obj_set_style_radius(cm_sq, 6, 0);
     lv_obj_set_style_bg_color(cm_sq, lv_color_hex(C_YELLOW), 0);
     lv_obj_set_style_border_width(cm_sq, 0, 0);
@@ -297,14 +321,15 @@ static void cams_build(lv_obj_t *scr)
     lv_obj_set_style_text_color(cm_lim, lv_color_white(), 0);
     lv_obj_center(cm_lim);
 
-    cm_eye = car_img(scr, &img_cam_icon, 72, 70, C_YELLOW);   /* значок камеры со вспышкой под знаком */
+    /* значок камеры со вспышкой — под цифрами скорости, слева; дистанция справа от него */
+    cm_eye = car_img(scr, &img_cam_icon, CAM_EYE_X, CAM_EYE_Y, C_YELLOW);
 
     cm_dist = lv_label_create(scr);  lv_label_set_text(cm_dist, "");
     lv_obj_set_style_text_font(cm_dist, &hud_font_route, 0);
     lv_obj_set_style_text_color(cm_dist, lv_color_hex(C_YELLOW), 0);
     lv_label_set_long_mode(cm_dist, LV_LABEL_LONG_CLIP);
     lv_obj_set_style_text_align(cm_dist, LV_TEXT_ALIGN_LEFT, 0);
-    lv_obj_set_width(cm_dist, 120); lv_obj_set_pos(cm_dist, 68, 102);   /* под знаком и значком камеры */
+    lv_obj_set_width(cm_dist, 90); lv_obj_set_pos(cm_dist, CAM_DIST_X, CAM_DIST_Y);   /* справа от значка камеры */
 
     lv_obj_add_flag(cm_sq, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(cm_dist, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(cm_eye, LV_OBJ_FLAG_HIDDEN);
@@ -988,10 +1013,8 @@ static void hud_update_cb(lv_timer_t *t)
         vis(acc_speed_lbl, acc_num);
     }
 
-    /* --- режим пробки (STA_Primaeranz): 1 готов, 2 активен, 3 предупреждение --- */
-    bool jam = !lim_on && (d.valid & V_JAM) && d.jam_state >= 1;
-    if (jam) set_img_color(jam_icon, d.jam_state == 2 ? C_GREEN : d.jam_state == 3 ? C_ORANGE : C_GRAY);
-    vis(jam_icon, jam);
+    /* --- режим пробки: значок скрыт --- */
+    vis(jam_icon, false);
 
     /* --- значок ACC / Lane Assist ---
        своя машина: есть, если включён ACC или LKA
@@ -1589,18 +1612,17 @@ static void hud_update_cb(lv_timer_t *t)
 
     bool dv = nav && (d.valid & V_DEST);
     bool tv = nav && (d.valid & V_TTE);
-    if (dv || tv) {
-        char l1[16] = "", l2[16] = "";
-        if (dv) fmt_dist(l1, sizeof l1, d.dest_dist_x10, d.dest_unit);
-        if (tv) {
-            if (d.tte_type == 0) snprintf(l2, sizeof l2, "%u:%02u%s", d.tte_h, d.tte_min, txt()->h);
-            else                 snprintf(l2, sizeof l2, "%02u:%02u", d.tte_h, d.tte_min);
-        }
-        if (dv && tv) snprintf(buf, sizeof buf, "%s %s", l1, l2);
-        else          snprintf(buf, sizeof buf, "%s", dv ? l1 : l2);
+    if (dv) {
+        fmt_dist(buf, sizeof buf, d.dest_dist_x10, d.dest_unit);
         set_text(route_lbl, buf);
     }
-    vis(route_lbl, dv || tv);
+    vis(route_lbl, dv);
+    if (tv) {
+        if (d.tte_type == 0) snprintf(buf, sizeof buf, "%u:%02u%s", d.tte_h, d.tte_min, txt()->h);
+        else                 snprintf(buf, sizeof buf, "%02u:%02u", d.tte_h, d.tte_min);
+        set_text(route_time_lbl, buf);
+    }
+    vis(route_time_lbl, tv);
 }
 
 /* ============================================================================
@@ -2265,9 +2287,9 @@ void build_hud_mockup(void)
 
     /* Знак */
     sign_obj = lv_obj_create(scr);
-    /* Знак — 64 px правее ACC/LKA, над камерой и её дистанцией */
+    /* Знак — заезжает на блок скорости на SIGN_OVERLAP px, по вертикали — по центру цифр скорости */
     lv_obj_set_size(sign_obj, SIGN_D, SIGN_D);
-    lv_obj_set_pos(sign_obj, LX + 68, 2);
+    lv_obj_set_pos(sign_obj, SPEED_X - SIGN_D + SIGN_OVERLAP, SIGN_Y);
     lv_obj_set_style_radius(sign_obj, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_color(sign_obj, lv_color_black(), 0);
     lv_obj_set_style_border_color(sign_obj, lv_color_hex(C_LABEL_GRAY), 0);
@@ -2309,7 +2331,7 @@ void build_hud_mockup(void)
     assist_box = lv_obj_create(scr);
     lv_obj_remove_style_all(assist_box);
     lv_obj_set_size(assist_box, 64, 54 + ACC_PAD);
-    lv_obj_set_pos(assist_box, LX, 54);
+    lv_obj_set_pos(assist_box, LX + 10, 54);   /* сдвинут вправо на 10 px */
     lv_obj_clear_flag(assist_box, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     as_line_l = car_img(assist_box, &img_assist_line_l, ASSIST_LINE_L_X, ASSIST_LINE_L_Y + ACC_PAD, C_GREEN);
     as_line_r = car_img(assist_box, &img_assist_line_r, ASSIST_LINE_R_X, ASSIST_LINE_R_Y + ACC_PAD, C_GREEN);
@@ -2323,7 +2345,7 @@ void build_hud_mockup(void)
        до манёвра под ней. Область 192x140: стрелка 192x116, строка — ниже. */
     /* анимированная стрелка (если есть /arrows.bin): кадр 192x130 — область стрелки + место бара */
     anim_img = lv_img_create(scr);
-    lv_obj_set_pos(anim_img, NAV_X, 5 + ANIM_DY);
+    lv_obj_set_pos(anim_img, NAV_X + ANIM_DX, 5 + ANIM_DY);
     lv_obj_add_flag(anim_img, LV_OBJ_FLAG_HIDDEN);
 
     arrow_ph = lv_obj_create(scr);
@@ -2345,7 +2367,7 @@ void build_hud_mockup(void)
     lv_obj_add_flag(arrow_lbl, LV_OBJ_FLAG_HIDDEN);
     nav_dist_lbl = lv_label_create(arrow_ph);
     lv_label_set_text(nav_dist_lbl, "");
-    lv_obj_set_style_text_font(nav_dist_lbl, &hud_font_route, 0);
+    lv_obj_set_style_text_font(nav_dist_lbl, &hud_font_nav, 0);
     lv_obj_set_style_text_color(nav_dist_lbl, lv_color_white(), 0);
     lv_obj_set_style_text_align(nav_dist_lbl, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_width(nav_dist_lbl, 192);
@@ -2465,17 +2487,27 @@ void build_hud_mockup(void)
         }
     }
 
-    /* Маршрут — одной строкой справа под навигацией; при длинном тексте
-       уходит влево под цифры скорости */
+    /* Маршрут — две строки под цифрами скорости: длина и остаток времени.
+       Блок прижат правым краем к правому краю цифр, текст — по левому. */
     route_lbl = lv_label_create(scr);
     lv_label_set_text(route_lbl, "");
     lv_obj_set_style_text_font(route_lbl, &hud_font_fuel, 0);
-    lv_obj_set_style_text_color(route_lbl, lv_color_white(), 0);
-    lv_obj_set_style_text_align(route_lbl, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_style_text_color(route_lbl, lv_color_hex(C_LABEL_GRAY), 0);
+    lv_obj_set_style_text_align(route_lbl, LV_TEXT_ALIGN_LEFT, 0);
     lv_label_set_long_mode(route_lbl, LV_LABEL_LONG_CLIP);
-    lv_obj_set_width(route_lbl, 434);
-    lv_obj_set_pos(route_lbl, LX + 194, 150);
+    lv_obj_set_width(route_lbl, ROUTE_W);
+    lv_obj_set_pos(route_lbl, ROUTE_X, ROUTE_Y);
     lv_obj_add_flag(route_lbl, LV_OBJ_FLAG_HIDDEN);
+
+    route_time_lbl = lv_label_create(scr);
+    lv_label_set_text(route_time_lbl, "");
+    lv_obj_set_style_text_font(route_time_lbl, &hud_font_fuel, 0);
+    lv_obj_set_style_text_color(route_time_lbl, lv_color_hex(C_LABEL_GRAY), 0);
+    lv_obj_set_style_text_align(route_time_lbl, LV_TEXT_ALIGN_LEFT, 0);
+    lv_label_set_long_mode(route_time_lbl, LV_LABEL_LONG_CLIP);
+    lv_obj_set_width(route_time_lbl, ROUTE_W);
+    lv_obj_set_pos(route_time_lbl, ROUTE_X, ROUTE_Y + ROUTE_LH);
+    lv_obj_add_flag(route_time_lbl, LV_OBJ_FLAG_HIDDEN);
 
 #if HUD_TSR_STATE
     tsr_build(scr);
@@ -2546,18 +2578,20 @@ void build_hud_mockup(void)
     lv_obj_set_pos(tank_lbl, SPEED_X + 20, 1);                 /* базовая линия — как у режима КП */
     lv_obj_add_flag(tank_lbl, LV_OBJ_FLAG_HIDDEN);
 
-    acc_dot = car_img(scr, &img_acc_set, RX + 4, 145, C_GREEN);
+    /* ACC set-speed: значок и число — справа, под лимитом камеры (cm_lim, центр x=186);
+       acc_speed_lbl (ширина ~36) центрируется по нему: 186-18 = 168. */
+    acc_dot = car_img(scr, &img_acc_set, RX + 70, 145, C_GREEN);
     lv_obj_add_flag(acc_dot, LV_OBJ_FLAG_HIDDEN);
 
     acc_speed_lbl = lv_label_create(scr);
     lv_label_set_text(acc_speed_lbl, "");
     lv_obj_set_style_text_font(acc_speed_lbl, &hud_font_small, 0);
     lv_obj_set_style_text_color(acc_speed_lbl, lv_color_hex(0xaaaaaa), 0);
-    lv_obj_set_pos(acc_speed_lbl, RX + 38, 146);
+    lv_obj_set_pos(acc_speed_lbl, RX + 104, 150);
     lv_obj_add_flag(acc_speed_lbl, LV_OBJ_FLAG_HIDDEN);
 
-    /* Лимитер — надпись LIM на месте значка ACC, по центру высоты цифр скорости */
-    lim_icon = car_img(scr, &img_limiter, RX + 4, 149, 0xffffff);
+    /* Лимитер — надпись LIM под значком ACC (тот же столбец, по центру его высоты) */
+    lim_icon = car_img(scr, &img_limiter, RX + 70, 152, 0xffffff);
     lv_obj_add_flag(lim_icon, LV_OBJ_FLAG_HIDDEN);
 
     /* Режим пробки — справа от скорости ACC */

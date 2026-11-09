@@ -636,7 +636,7 @@ def build_elements(L: Layout) -> list[dict]:
     add(R("acc_speed_lbl", ru="Заданная скорость ACC", kind="text", layer="acc", z=26,
           sample="120", font=18, color="#aaaaaa", w=36))
     add(R("lim_icon", ru="Значок лимитера", kind="icon_lim", layer="limiter", z=25))
-    add(R("jam_icon", ru="Режим пробки", kind="icon_jam", layer="acc", z=26))
+    # jam_icon скрыт в прошивке (не показываем в карте)
 
     # ---- центр: передача, бак, связь, скорость ---------------------------
     add(R("gear_lbl", ru="Режим КП", kind="text", layer="main", z=10,
@@ -678,8 +678,10 @@ def build_elements(L: Layout) -> list[dict]:
 
     add(R("fuel_bar", ru="Полоска расхода топлива", kind="bar", layer="fuel", z=26,
           y=103, h=69, dynamic="высота от расхода, растёт снизу вверх"))
-    add(R("route_lbl", ru="Маршрут: остаток и время", kind="text", layer="main", z=30,
-          sample="113 км  11:59", font=22, align="right", color="#ffffff"))
+    add(R("route_lbl", ru="Маршрут: длина", kind="text", layer="main", z=30,
+          sample="113 км", font=22, align="left", color="#8c8c8c"))
+    add(R("route_time_lbl", ru="Маршрут: остаток времени", kind="text", layer="main", z=30,
+          sample="11:59", font=22, align="left", color="#8c8c8c"))
 
     # ---- навигация -------------------------------------------------------
     add(R("arrow_ph", ru="Контейнер навигации", kind="box", layer="nav", z=20))
@@ -705,7 +707,7 @@ def build_elements(L: Layout) -> list[dict]:
               img=turn["img"], img_color="#30b0f0",
               source="nav_big.turn[12] + NAV_DY"))
     add(R("nav_dist_lbl", ru="Дистанция до манёвра", kind="text", layer="nav", z=23,
-          sample="800 м", font=22, align="center", color="#ffffff"))
+          sample="800 м", font=26, align="center", color="#ffffff"))
     nw, nh = L.images.get(small["img"], (18, 19))
     add(synth("next_img", "Следующий манёвр", "next_arrow",
               phx + L.num("NAV_AREA_W") - L.num("NAV_SMALL_W") - 10 + small["x"],
@@ -721,7 +723,7 @@ def build_elements(L: Layout) -> list[dict]:
               dynamic="высота от 0 до TOP_BAR_H-1, растёт снизу вверх",
               source=L.source("top_bar")))
     add(synth("anim_img", "Анимированная стрелка", "anim",
-              phx, phy + L.num("ANIM_DY"), 192, 130,
+              phx + L.num("ANIM_DX"), phy + L.num("ANIM_DY"), 192, 130,
               "anim", 22, fit="contain", img=turn["img"], img_color="#30b0f0",
               source="hud_mockup.c:2225"))
 

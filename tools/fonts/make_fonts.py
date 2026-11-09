@@ -28,6 +28,7 @@ FONTS = [
     ("hud_font_gear",   22, "PRNDSMEOfroad0123456789", TNUM),
     ("hud_font_fuel",   22, "0123456789.Lлgal :кмftimhч", TNUM),  # tank + route: "13 л", "7.0км 10:00", "4.3mi 10:00"
     ("hud_font_route",  28, "0123456789:.kmhift кмч", TNUM),   # без букв с выносными вниз (y): иначе растёт межстрочный
+    ("hud_font_nav",    32, "0123456789:.kmhift кмч", TNUM),   # дистанция манёвра — крупнее route
     ("hud_font_small",  26, "0123456789", TNUM),
     ("hud_font_kmh",    38, "km/hpкмч", TNUM),
     # знак: круг 64 px, тонкое белое кольцо 2 px, поле 60 px. Размеры подобраны,
