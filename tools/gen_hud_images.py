@@ -81,10 +81,10 @@ def body_shape(inset=0.0):
     d.polygon(P(left + right), fill=255)
     return m
 
-def vgrad(y0, y1, a0, a1):
+def vgrad(y0, y1, a0, a1, h=CH):
     """Вертикальный градиент альфы на весь холст, между y0 и y1."""
-    g = Image.new("L", (CW * S, CH * S), 0); px = ImageDraw.Draw(g)
-    for y in range(CH * S):
+    g = Image.new("L", (CW * S, h * S), 0); px = ImageDraw.Draw(g)
+    for y in range(h * S):
         t = min(max((y / S - y0) / max(y1 - y0, 1e-6), 0), 1)
         px.line([(0, y), (CW * S, y)], fill=int(a0 + (a1 - a0) * t))
     return g
@@ -96,7 +96,57 @@ def region(y0, y1, inset=2.5):
     cut = canvas(CW, CH); ImageDraw.Draw(cut).rectangle([0, y0 * S, CW * S, y1 * S], fill=255)
     return ImageChops.multiply(body_shape(inset), cut)
 
+_car_rgba = None
+
+def car_photo_rgba():
+    """Кузов из фото tools/icons/car.png: фон вырезается заливкой от края,
+    масштаб до высоты контейнера, по центру. Возвращает RGBA 192x140."""
+    global _car_rgba
+    if _car_rgba is not None:
+        return _car_rgba
+    im = Image.open(CAR_PHOTO).convert("RGB")
+    bgc = im.getpixel((0, 0))
+    solid = Image.new("RGB", im.size, bgc)
+    dr, dg, db = ImageChops.difference(im, solid).split()
+    dm = ImageChops.lighter(ImageChops.lighter(dr, dg), db).point(lambda v: 255 if v < 55 else 0)
+    ImageDraw.floodfill(dm, (0, 0), 128, thresh=0)
+    mask = dm.point(lambda v: 0 if v == 128 else 255)
+    bb = mask.getbbox()
+    rgb = im.crop(bb)
+    m = mask.crop(bb)
+    h = CH
+    w = max(1, round(rgb.size[0] * h / rgb.size[1]))
+    rgb = rgb.resize((w, h), Image.LANCZOS)
+    m = m.resize((w, h), Image.LANCZOS)
+    rgba = rgb.convert("RGBA")
+    rgba.putalpha(m)
+    out = Image.new("RGBA", (CW, CH), (0, 0, 0, 0))
+    out.paste(rgba, ((CW - w) // 2, 0), rgba)
+    _car_rgba = out
+    return out
+
+def car_alpha():
+    return car_photo_rgba().getchannel("A")
+
+def photo_edge(y, side):
+    """Край силуэта кузова на высоте y (1x-координаты контейнера)."""
+    a = car_alpha().load()
+    yy = int(max(0, min(CH - 1, y)))
+    xs = [x for x in range(CW) if a[x, yy] > 40]
+    if not xs:
+        return CW / 2
+    return min(xs) if side == "L" else max(xs)
+
+def photo_region(y0, y1):
+    """Полоса силуэта кузова между y0 и y1 (суперсэмплинг)."""
+    band = Image.new("L", (CW * S, CH * S), 0)
+    ImageDraw.Draw(band).rectangle([0, y0 * S, CW * S, y1 * S], fill=255)
+    return ImageChops.multiply(car_alpha().resize((CW * S, CH * S), Image.LANCZOS), band)
+
 def body_mask():
+    """Кузов: фото car.png; если файла нет — прежняя рисованная схема."""
+    if os.path.exists(CAR_PHOTO):
+        return car_photo_rgba()
     l, r = CX - HW, CX + HW
     img = Image.composite(Image.new("L", (CW * S, CH * S), 70), canvas(CW, CH), body_shape())
     img = paint(img, region(TOP, 42), vgrad(TOP, 42, 235, 185))           # капот
@@ -114,61 +164,116 @@ def body_mask():
         d.polygon(P([(x0, 50), (x1, 57), (x1, 99), (x0, 104)]), fill=40)
         for y in (48, 76, 103):                                           # швы дверей
             d.line(P([(CX + side * HW, y), (CX + side * (HW - 4), y)]), fill=20, width=S)
-    # контур (светлый кант)
     edge = ImageChops.subtract(body_shape(), body_shape(1.4))
     img = ImageChops.lighter(img, edge.point(lambda v: int(v * 0.95)))
-    # зеркала
     for side in (-1, 1):
         x = CX + side * HW
         d.polygon(P([(x, 44), (x + side * 7, 45.5), (x + side * 7.5, 49), (x, 50)]), fill=200)
-    return down(img, CW, CH)
+    m = down(img, CW, CH)
+    rgba = Image.new("RGBA", (CW, CH), (0, 0, 0, 0))
+    rgba.paste(Image.new("RGBA", (CW, CH), (230, 230, 230, 255)), (0, 0), m)
+    return rgba
 
-def lights_mask():
+def car_hood_mask(y_flat=28, y_top=8):
+    """Капот: заполненный полукруг (верхняя половина эллипса), выпуклый вперёд."""
+    xl = photo_edge(y_flat, "L")
+    xr = photo_edge(y_flat, "R")
+    cx, rx = (xl + xr) / 2, (xr - xl) / 2
+    ry = y_flat - y_top
     m = canvas(CW, CH); d = ImageDraw.Draw(m)
-    for side in (-1, 1):
-        d.line(P([(CX + side * (HW - 2), 122), (CX + side * 8, 124.5)]), fill=230, width=int(2.2 * S))
-    return down(m, CW, CH)
+    pts = [(xl, y_flat)]
+    n = 32
+    for k in range(1, n):
+        a = math.pi * k / n
+        pts.append((cx - rx * math.cos(a), y_flat - ry * math.sin(a)))
+    pts.append((xr, y_flat))
+    d.polygon(P(pts), fill=255)
+    return m
 
-def door_quad(side, y0, length, angle_deg, thick):
-    hx = CX + (-HW if side == "L" else HW)
-    sgn = -1 if side == "L" else 1
-    a = math.radians(angle_deg)
-    dx, dy = sgn * math.sin(a), math.cos(a)
-    nx, ny = -sgn * math.cos(a), math.sin(a)
-    p0 = (hx + nx * 1.0, y0 + ny * 1.0)
-    p1 = (p0[0] + dx * length, p0[1] + dy * length)
-    return [p0, p1, (p1[0] + nx * thick, p1[1] + ny * thick), (p0[0] + nx * thick, p0[1] + ny * thick)], (dx, dy), (nx, ny)
+TRUNK_EXTRA = 2
+
+def trunk_mask(y0=114, y_split=126):
+    """Багажник: прямые борта сверху и ровное скруглённое (эллипс) днище.
+    На TRUNK_EXTRA пикселей длиннее холста — открытая крышка выступает назад."""
+    h = CH + TRUNK_EXTRA
+    xl = photo_edge(y_split, "L")
+    xr = photo_edge(y_split, "R")
+    cx, rx = (xl + xr) / 2, (xr - xl) / 2
+    ry = (h - 1) - y_split
+    m = Image.new("L", (CW * S, h * S), 0); d = ImageDraw.Draw(m)
+    pts = [(xl, y0), (xr, y0), (xr, y_split)]
+    n = 24
+    for k in range(1, n):
+        a = math.pi * k / n
+        pts.append((cx + rx * math.cos(a), y_split + ry * math.sin(a)))
+    pts.append((xl, y_split))
+    d.polygon(P(pts), fill=255)
+    return m
 
 def elem_masks(kind):
-    """-> (подложка, красная маска)"""
+    """-> (подложка, красная маска) для капота и багажника; геометрия — по фото."""
     under = canvas(CW, CH); red = canvas(CW, CH)
-    du, dr = ImageDraw.Draw(under), ImageDraw.Draw(red)
-    if kind in ("FL", "FR", "RL", "RR"):
-        side = kind[1]
-        y0, ln = (47, 30) if kind[0] == "F" else (77, 26)
-        q, (dx, dy), (nx, ny) = door_quad(side, y0, ln, 27, 11)
-        # проём в борту — тёмный
-        x = CX + (-HW if side == "L" else HW - 3.5)
-        du.rectangle([x * S, (y0 + 1) * S, (x + 3.5) * S, (y0 + ln - 1) * S], fill=255)
-        du.polygon(P(q), fill=255)
-        # дверь: внешняя обшивка (светлее) + торец/внутренняя сторона (темнее)
-        outer = [q[0], q[1], ((q[1][0] + q[2][0]) / 2, (q[1][1] + q[2][1]) / 2), ((q[0][0] + q[3][0]) / 2, (q[0][1] + q[3][1]) / 2)]
-        dr.polygon(P(q), fill=150)
-        dr.polygon(P(outer), fill=255)
-        # ручка-вырез
-        c = (q[0][0] + dx * ln * 0.55 + nx * 4.6, q[0][1] + dy * ln * 0.55 + ny * 4.6)
-        dr.line(P([c, (c[0] + dx * 7, c[1] + dy * 7)]), fill=90, width=int(1.4 * S))
-    elif kind == "HOOD":
-        reg = region(TOP, 42, 1.5)
-        under = reg
-        red = Image.composite(vgrad(TOP, 42, 255, 190), canvas(CW, CH), reg)
+    if kind == "HOOD":
+        reg = car_hood_mask(30, 2)                      # полукруг вверх, до передка
+        u = down(reg, CW, CH)
+        u = ImageChops.multiply(u, car_alpha())         # не выходить за кузов
+        r = ImageChops.multiply(u, down(vgrad(2, 30, 190, 255), CW, CH))
+        return u, r
     elif kind == "TRUNK":
-        reg = region(100, BOT - 2, 1.5)
+        h = CH + TRUNK_EXTRA
+        reg = trunk_mask()                              # ровное скругление снизу
         under = reg
-        red = Image.composite(vgrad(100, BOT, 205, 255), canvas(CW, CH), reg)
-        dr = ImageDraw.Draw(red)
-        dr.line(P([(CX - HW + 6, 112), (CX + HW - 6, 112)]), fill=130, width=S)
+        red = ImageChops.multiply(reg, vgrad(114, h, 205, 255, h))
+        ImageDraw.Draw(red).line(P([(CW / 2 - 40, 120), (CW / 2 + 40, 120)]), fill=130, width=S)
+        return down(under, CW, h), down(red, CW, h)
     return down(under, CW, CH), down(red, CW, CH)
+
+_door_rgba = None
+
+def door_photo():
+    """Дверь из tools/icons/door_l.png: фон удаляется, остаётся красная панель."""
+    global _door_rgba
+    if _door_rgba is not None:
+        return _door_rgba
+    im = Image.open(DOOR_PHOTO).convert("RGB")
+    bgc = im.getpixel((0, 0))
+    solid = Image.new("RGB", im.size, bgc)
+    dr, dg, db = ImageChops.difference(im, solid).split()
+    dm = ImageChops.lighter(ImageChops.lighter(dr, dg), db).point(lambda v: 255 if v < 40 else 0)
+    ImageDraw.floodfill(dm, (0, 0), 128, thresh=0)
+    mask = dm.point(lambda v: 0 if v == 128 else 255)
+    bb = mask.getbbox()
+    out = im.crop(bb).convert("RGBA")
+    out.putalpha(mask.crop(bb))
+    _door_rgba = out
+    return out
+
+def door_under(kind):
+    """Тёмный проём в борту под открытой дверью."""
+    side = kind[1]
+    y0, ln = (42, 30) if kind[0] == "F" else (72, 28)
+    hx = photo_edge(y0 + ln / 2, side)
+    m = Image.new("L", (CW, CH), 0)
+    x = hx if side == "L" else hx - 4.0
+    ImageDraw.Draw(m).rectangle([x, y0 + 1, x + 4.0, y0 + ln - 1], fill=255)
+    return m
+
+def door_rgba(kind):
+    """Открытая дверь: door_l.png (повёрнута окном к кузову), для правых — зеркало."""
+    side = kind[1]
+    y0, ln = (42, 30) if kind[0] == "F" else (72, 28)
+    th = ln + 8
+    src = door_photo()                                 # без поворота
+    tw = max(1, round(src.size[0] * th / src.size[1]))
+    s = src.resize((tw, th), Image.LANCZOS)
+    if side == "R":
+        s = s.transpose(Image.FLIP_LEFT_RIGHT)
+    hx = photo_edge(y0 + ln / 2, side)
+    extra = 3 if kind[0] == "R" else 0                 # задние ещё ближе к кузову
+    x = (hx - tw + 4 + extra) if side == "L" else (hx - 4 - extra)
+    out = Image.new("RGBA", (CW, CH), (0, 0, 0, 0))
+    out.paste(s, (x, y0 - 14), s)
+    return out
 
 def car_outline(d, cx, top, w, h, t, erase=False, taper=0.0):
     """Машина сзади контуром (стиль контрольных ламп): кабина-трапеция, пояс с
@@ -477,6 +582,8 @@ def c_array_color(name, img):
 
 ICON_SRC = os.environ.get("HUD_ICON_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "icons"))
 FRONT_PHOTO = os.path.join(ICON_SRC, "front_car.png")
+CAR_PHOTO = os.path.join(ICON_SRC, "car.png")
+DOOR_PHOTO = os.path.join(ICON_SRC, "door_l.png")
 
 def main():
     items, items_color, offs = [], [], []
@@ -491,10 +598,22 @@ def main():
         if off_name: offs.append((off_name, x, y))
         return c, x, y
 
-    body = add("img_car_body", body_mask(), "CAR_BODY")
-    add("img_car_lights", lights_mask(), "CAR_LIGHTS")
+    bimg = body_mask()
+    bbb = bimg.getchannel("A").getbbox()
+    bc, bx, by = (bimg.crop(bbb), bbb[0], bbb[1]) if bbb else (bimg, 0, 0)
+    body = (bc, bx, by)
+    items_color.append(("img_car_body", bc))
+    offs.append(("CAR_BODY", bx, by))
     parts = []
-    for k in ("FL", "FR", "RL", "RR", "HOOD", "TRUNK"):
+    for k in ("FL", "FR", "RL", "RR"):
+        cu = add(f"img_car_{k.lower()}_under", door_under(k), f"CAR_{k}_UNDER")
+        d = door_rgba(k)
+        bb = d.getchannel("A").getbbox()
+        dc, dx, dy = (d.crop(bb), bb[0], bb[1]) if bb else (d, 0, 0)
+        items_color.append((f"img_car_{k.lower()}", dc))
+        offs.append((f"CAR_{k}", dx, dy))
+        parts.append((cu, (dc, dx, dy)))
+    for k in ("HOOD", "TRUNK"):
         u, r = elem_masks(k)
         cu = add(f"img_car_{k.lower()}_under", u, f"CAR_{k}_UNDER")
         cr = add(f"img_car_{k.lower()}", r, f"CAR_{k}")
@@ -543,14 +662,15 @@ def main():
     def render_car(open_set):
         pv = Image.new("RGB", (CW, CH), (0, 0, 0))
         b, bx, by = body
-        pv.paste(Image.new("RGB", b.size, (225, 225, 225)), (bx, by), b)
-        lt = items[[n for n, _ in items].index("img_car_lights")][1]
-        lx, ly = [(x, y) for n, x, y in offs if n == "CAR_LIGHTS"][0]
-        pv.paste(Image.new("RGB", lt.size, (200, 20, 20)), (lx, ly), lt)
+        pv.paste(b, (bx, by), b)          # цветное фото
         for k, ((u, ux, uy), (r, rx, ry)) in zip(("FL", "FR", "RL", "RR", "HOOD", "TRUNK"), parts):
             if k in open_set:
-                pv.paste(Image.new("RGB", u.size, (0, 0, 0)), (ux, uy), u)
-                pv.paste(Image.new("RGB", r.size, (235, 25, 25)), (rx, ry), r)
+                if k in ("HOOD", "TRUNK"):        # у дверей подложки нет
+                    pv.paste(Image.new("RGB", u.size, (0, 0, 0)), (ux, uy), u)
+                if r.mode == "RGBA":
+                    pv.paste(r, (rx, ry), r)          # дверь — цветное фото
+                else:
+                    pv.paste(Image.new("RGB", r.size, (235, 25, 25)), (rx, ry), r)
         return pv
     sets = [set(), {"FL"}, {"FR"}, {"RL"}, {"TRUNK"}, {"HOOD"}, {"FL", "FR", "RL", "RR", "HOOD", "TRUNK"}]
     sheet = Image.new("RGB", (CW * 4 + 30, CH * 2 + 10), (40, 40, 40))

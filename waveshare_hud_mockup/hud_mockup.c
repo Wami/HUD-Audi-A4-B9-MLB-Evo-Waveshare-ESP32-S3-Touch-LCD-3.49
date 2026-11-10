@@ -71,7 +71,6 @@ extern "C" {
 #define C_LABEL_GRAY 0x8c8c8c
 #define C_CAR_BODY   0xe6e6e6
 #define C_CAR_OPEN   0xeb1c1c
-#define C_CAR_LIGHTS 0xc81414
 #define C_ORANGE     0xffa500
 #define C_YELLOW     0xffcc00
 #define C_OBJ_WARN   0xe01414   /* машина впереди при опасной дистанции */
@@ -1457,7 +1456,9 @@ static void hud_update_cb(lv_timer_t *t)
     if (d.valid & V_DOORS) doors |= d.doors & (DOOR_FL | DOOR_FR | DOOR_RL | DOOR_RR | DOOR_TRUNK);
     if (d.valid & V_HOOD)  doors |= d.doors & DOOR_HOOD;
     for (int i = 0; i < 6; i++) {
-        vis(car_under[i], doors & (1u << i));
+        /* подложка нужна только капоту/багажнику; у дверей она давала
+           чёрный прямоугольник поверх фото кузова */
+        vis(car_under[i], i >= 4 && (doors & (1u << i)));
         vis(car_part[i],  doors & (1u << i));
     }
     vis(car_box, doors != 0 && !ps);
@@ -2410,11 +2411,13 @@ void build_hud_mockup(void)
     /* Машинка с открытыми элементами — в области стрелки */
     car_box = lv_obj_create(scr);
     lv_obj_remove_style_all(car_box);
-    lv_obj_set_size(car_box, 192, 140);
+    lv_obj_set_size(car_box, 192, 142);      /* +2 px — открытая крышка багажника */
     lv_obj_set_pos(car_box, NAV_X, 5);
     lv_obj_clear_flag(car_box, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
-    car_img(car_box, &img_car_body,   CAR_BODY_X,   CAR_BODY_Y,   C_CAR_BODY);
-    car_img(car_box, &img_car_lights, CAR_LIGHTS_X, CAR_LIGHTS_Y, C_CAR_LIGHTS);
+    {   /* кузов — фото в своих цветах, без перекраски */
+        lv_obj_t *cb = car_img(car_box, &img_car_body, CAR_BODY_X, CAR_BODY_Y, C_CAR_BODY);
+        lv_obj_set_style_img_recolor_opa(cb, LV_OPA_TRANSP, 0);
+    }
     {
         static const lv_img_dsc_t *under[6] = { &img_car_fl_under, &img_car_fr_under, &img_car_rl_under,
                                                 &img_car_rr_under, &img_car_hood_under, &img_car_trunk_under };
@@ -2427,6 +2430,9 @@ void build_hud_mockup(void)
         for (int i = 0; i < 6; i++) {
             car_under[i] = car_img(car_box, under[i], ux[i], uy[i], 0x000000);
             car_part[i]  = car_img(car_box, part[i],  px[i], py[i], C_CAR_OPEN);
+            /* двери (0..3) — цветное фото door_l.png, без перекраски;
+               капот и багажник (4,5) — красные маски */
+            if (i < 4) lv_obj_set_style_img_recolor_opa(car_part[i], LV_OPA_TRANSP, 0);
             lv_obj_add_flag(car_under[i], LV_OBJ_FLAG_HIDDEN);
         }
     }
@@ -2449,6 +2455,7 @@ void build_hud_mockup(void)
                 lv_obj_set_style_radius(q, 1, 0);
                 lv_obj_clear_flag(q, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
                 lv_obj_add_flag(q, LV_OBJ_FLAG_HIDDEN);
+                lv_obj_move_background(q);      /* бар — нижний слой: текст маршрута поверх */
                 acc_sq[sd][i] = q;
             }
     }

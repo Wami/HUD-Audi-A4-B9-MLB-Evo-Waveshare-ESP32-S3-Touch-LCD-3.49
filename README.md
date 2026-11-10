@@ -48,7 +48,7 @@ Data is read passively from the I-CAN (infotainment) bus on MLB-Evo or from the 
 | **Speed limit signs** | 64 px circle, black fill, thin grey ring, white Roboto Condensed Bold digits; on overspeed the fill fades to red like the speed outline and blinks at the tolerance limit (MQB). Source priority: **PSD** (MIB route prediction) explicit sign → `VZE_01` → PSD legal limit (town 60 / rural 90 / motorway 110). PSD works even when the cluster shows no signs. Several signs (extra VZE signs, no overtaking) rotate every 1 s |
 | **Overspeed** | Outline around the speed digits: fades in from 80 % of the tolerance and is fully red at 100 % (default tolerance 20 km/h). Colour and thickness are set at build time — `HUD_OVERSPEED_COLOR` / `HUD_OVERSPEED_WIDTH_PX` |
 | **Turn signals** | Arrow images drawn on top of everything at the bottom. Green = turn, **red = hazard lights** |
-| **Doors, bonnet, boot** | Top view of the car in place of the navigation arrow, open parts in red |
+| **Doors, bonnet, boot** | Top view of the car (colour photo body) in place of the navigation arrow, open parts in red |
 | **Navigation** | Maneuver arrow (39 variants), next maneuver as a small grey arrow in the top-right corner, distance to the maneuver on top, vertical progress bar at the right edge, distance and time to destination in one line below |
 | **Pre sense** | Red triangle with "!" and the word PreSense in place of the arrow, overriding doors and navigation. Warning = steady, acute / braking = blinking |
 | **Brightness** | Ambient light × dimmer wheel. Light — `RLS_01` sensor (up to 6126 lx, above that by `Boost`, up to ~30000 lx), logarithmic; wheel — `BCM1_04` (1–100 %), linear. Four corners: dark 90 / 110, sunlight 200 / 255 (wheel min / max). Without `RLS_01` data the optional photoresistor on GPIO5 is used, then the estimate from the cluster's `Dimmung_01` |
@@ -604,7 +604,7 @@ body, the road under an arrow).
 
 | Script | Generates | Output |
 |---|---|---|
-| `tools/gen_hud_images.py` | turn signals, car view (body, lights, 6 parts × underlay + red mask), ACC/LKA icon layers (own hood, lead car in 5 perspective sizes, waves, full-height lane lines without corner triangles), ACC icon, traffic jam icon (three outlined cars), LIM text (Montserrat Bold) | `hud_images.c/.h`, `tools/preview_*.png` |
+| `tools/gen_hud_images.py` | turn signals, car view (colour photo body from `tools/icons/car.png`, 6 parts × underlay + red mask), ACC/LKA icon layers (own hood, lead car in 5 perspective sizes, waves, full-height lane lines without corner triangles), ACC icon, traffic jam icon (three outlined cars), LIM text (Montserrat Bold) | `hud_images.c/.h`, `tools/preview_*.png` |
 | `tools/gen_nav_images.py` | 2 sets of 39 arrows (main 192×116 and small 38×23 for the next maneuver): 16 turns, 16 roundabouts, exits, forks, U-turns, destination | `hud_nav_images.c/.h`, `tools/preview_nav.png` |
 
 Requires Python 3 and Pillow (`pip install pillow`). Run from the repository root; the output goes straight into `waveshare_hud_mockup/`:
@@ -615,10 +615,11 @@ python tools/gen_nav_images.py
 ```
 
 The ACC set-speed icon is built from `tools/icons/acc_set.png` (black on white, inverted);
-the lead car from `tools/icons/front_car.png` (white background removed, drawn in its
-original colours as a true-colour image). Everything else is drawn by the script from scratch.
+the lead car from `tools/icons/front_car.png` and the car-view body from `tools/icons/car.png`
+(backgrounds removed, drawn in their original colours as true-colour images). Everything else
+is drawn by the script from scratch.
 
-Graphics flash usage: ~40 KB icons and car view + ~200 KB arrows.
+Graphics flash usage: ~94 KB icons and car view + ~200 KB arrows.
 
 ### Animated navigation arrows (optional, `arrows.bin`)
 
@@ -863,10 +864,10 @@ If you do not agree with these terms, do not build or use the Project.
   from public sources and our own logs.
 - Fonts are Montserrat and Roboto Condensed (both SIL OFL 1.1); licences in `tools/fonts/OFL.txt` and `tools/fonts/OFL_RobotoCondensed.txt`. No Audi
   fonts are used.
-- The ACC set-speed icon (`tools/icons/acc_set.png`) and the lead-car photo
-  (`tools/icons/front_car.png`) come from third-party sources. Check their status before
-  publishing, or replace them with your own. All other graphics are drawn by the project
-  scripts.
+- The ACC set-speed icon (`tools/icons/acc_set.png`), the lead-car photo
+  (`tools/icons/front_car.png`) and the car-view photo (`tools/icons/car.png`) come from
+  third-party sources. Check their status before publishing, or replace them with your own.
+  All other graphics are drawn by the project scripts.
 
 ---
 

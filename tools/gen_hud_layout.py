@@ -740,21 +740,19 @@ def build_elements(L: Layout) -> list[dict]:
 
     # ---- машина с открытыми дверями -------------------------------------
     add(R("car_box", ru="Машина с открытыми дверями", kind="box", layer="car", z=25))
-    add(synth("car_body", "Кузов машины", "car_body", 512, 8, 64, 134,
-              "car", 26, source="hud_mockup.c:2269"))
-    add(synth("car_lights", "Фары машины", "car_lights", 514, 124, 60, 9,
-              "car", 27, source="hud_mockup.c:2270"))
-    add(synth("car_fl", "Передняя левая дверь", "icon", 500, 50, 28, 37,
+    add(synth("car_body", "Кузов машины", "car_body", 498, 5, 91, 140,
+              "car", 26, source="hud_mockup.c:2416"))
+    add(synth("car_fl", "Передняя левая дверь", "icon", 469, 33, 37, 38,
               "car", 28, source="hud_mockup.c:2281"))
-    add(synth("car_fr", "Передняя правая дверь", "icon", 560, 50, 28, 37,
+    add(synth("car_fr", "Передняя правая дверь", "icon", 579, 33, 37, 38,
               "car", 28, source="hud_mockup.c:2281"))
-    add(synth("car_rl", "Задняя левая дверь", "icon", 502, 80, 26, 33,
+    add(synth("car_rl", "Задняя левая дверь", "icon", 472, 63, 35, 36,
               "car", 28, source="hud_mockup.c:2281"))
-    add(synth("car_rr", "Задняя правая дверь", "icon", 560, 80, 26, 33,
+    add(synth("car_rr", "Задняя правая дверь", "icon", 578, 63, 35, 36,
               "car", 28, source="hud_mockup.c:2281"))
-    add(synth("car_hood", "Капот", "icon", 515, 10, 58, 40,
+    add(synth("car_hood", "Капот", "icon", 498, 5, 91, 33,
               "car", 28, source="hud_mockup.c:2281"))
-    add(synth("car_trunk", "Багажник", "icon", 514, 102, 60, 38,
+    add(synth("car_trunk", "Багажник", "icon", 498, 116, 89, 31,
               "car", 28, source="hud_mockup.c:2281"))
 
     # ---- pre sense -------------------------------------------------------
