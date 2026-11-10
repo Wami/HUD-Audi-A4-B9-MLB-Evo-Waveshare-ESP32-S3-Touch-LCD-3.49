@@ -67,6 +67,7 @@ extern "C" {
 #define C_BLINK_GRN  0x00cc00
 #define C_BLINK_RED  0xe00000
 #define C_GRAY       0x888888
+#define C_HOOD       0x9a9a9a   /* капот своей машины: нейтральный серый */
 #define C_LABEL_GRAY 0x8c8c8c
 #define C_CAR_BODY   0xe6e6e6
 #define C_CAR_OPEN   0xeb1c1c
@@ -83,9 +84,13 @@ extern "C" {
 #define SIGN_D       64    /* диаметр знака         */
 #define SIGN_RING    2     /* толщина белого кольца (тонкое) */
 /* Островки внимания: ACC слева, скорость в центре, навигация справа.
-   ACC/LKA: видимый значок внизу контейнера 64x114; сверху запас 60 px
-   под ход машинки впереди по дистанции (MQB, ACC_Abstandsindex). */
+   ACC/LKA: видимый значок 96x65 внизу контейнера 96x125; сверху запас 60 px
+   под ход машинки впереди по дистанции (MQB, ACC_Abstandsindex).
+   ACC_PAD должен совпадать с TRAVEL в tools/gen_hud_images.py. */
 #define ACC_PAD      60
+/* Ближнее положение машины впереди поднято на ACC_LEAD_LIFT, чтобы крупная
+   машина не наезжала на дуги радара: видимый ход по вертикали — 30 px. */
+#define ACC_LEAD_LIFT 30
 /* MQB: положение машинки впереди по ACC_Abstandsindex — условные единицы
    (не метры!): меньше = ближе. Шкала выпуклая (степенная), откалибрована
    по точкам: 20 -> 0 px, 500 -> 15 px, 1021 -> ACC_PAD px. */
@@ -145,6 +150,8 @@ extern "C" {
 static lv_obj_t *sign_obj, *sign_lbl, *sign_end_line, *sign_car_l, *sign_car_r;
 static lv_obj_t *spd_outline[8];          /* красная обводка цифр скорости при превышении */
 static lv_obj_t *assist_box, *as_own, *as_front, *as_arcs, *as_line_l, *as_line_r;
+/* Передняя машина в ACC: 5 масштабов под перспективу. 0 — ближняя (крупная),
+   4 — дальняя (мелкая). Выбор по lead_travel (ACC_Abstandsindex). */
 static lv_obj_t *jam_icon, *lim_icon;
 static lv_obj_t *ps_box, *ps_tri;           /* предупреждение pre sense */
 
@@ -1108,22 +1115,33 @@ static void hud_update_cb(lv_timer_t *t)
             }
         }
 
-        int y = ASSIST_FRONT_Y + ACC_PAD - lead_travel;
+        /* перспектива: плавное уменьшение с дистанцией (zoom 256 -> 135),
+           без ступеней размеров; верх картинки держит pivot */
+        uint16_t zoom = (uint16_t)(256 - 121 * lead_travel / ACC_PAD);
+        if (lv_img_get_zoom(as_front) != zoom) lv_img_set_zoom(as_front, zoom);
+        int y = ASSIST_FRONT_0_Y + (ACC_PAD - ACC_LEAD_LIFT) * (ACC_PAD - lead_travel) / ACC_PAD;
         if (lv_obj_get_y(as_front) != y) lv_obj_set_y(as_front, y);
         lead_prev_idx = dnow;
     }
 #endif
 
     vis(as_front, obj);
-    if (obj) set_img_color(as_front, obj_warn ? C_OBJ_WARN : acc_col);
+    if (obj) {
+        /* Активный ACC — фотография в исходных цветах; предупреждение, пассив
+           и перехват педалью — цветной оттенок поверх. */
+        bool plain = (d.acc_status == 3 && !obj_warn);
+        lv_obj_set_style_img_recolor(as_front, lv_color_hex(obj_warn ? C_OBJ_WARN : acc_col), 0);
+        lv_obj_set_style_img_recolor_opa(as_front, plain ? LV_OPA_TRANSP : LV_OPA_70, 0);
+    }
     /* радар (волны): пока ACC регулирует (status 3, машинка зелёная) — всегда, даже без машины впереди;
        при status 4 (значок белый) — только когда впереди есть цель, как раньше */
     bool arcs = (acc_on && d.acc_status == 3) || (obj && d.acc_status == 4);
     vis(as_arcs, arcs);
     if (arcs) set_img_color(as_arcs, acc_col);
 
-    /* цвет своей машины задаёт только ACC; состояние Lane Assist показывают боковые полосы */
-    uint32_t own_col = acc_on ? acc_col : C_GRAY;
+    /* Капот своей машины — всегда нейтральный серый (состояние показывают
+       машина впереди, дуги и полосы), заливка с затемнением кпереди. */
+    uint32_t own_col = C_HOOD;
     vis(as_own, acc_on || obj);             /* ACC, опасное сближение или цель впереди (MQB) */
     set_img_color(as_own, own_col);
 
@@ -2325,18 +2343,24 @@ void build_hud_mockup(void)
     cams_build(scr);
 #endif
 
-    /* ACC / LKA — левый край. Контейнер 64x114: видимый значок прижат вниз,
-       сверху оставлены 60 px — ход машинки впереди по ACC_Abstandsindex на MQB
-       (as_front.y уменьшается на travel 0..ACC_PAD). */
+    /* ACC / LKA — левый край. Контейнер 96x125: видимый значок 96x65 прижат
+       вниз, сверху оставлены 60 px — ход машинки впереди по ACC_Abstandsindex
+       на MQB (as_front.y уменьшается на travel 0..ACC_PAD). Линии полос
+       растянуты на всю высоту блока, поэтому их Y без ACC_PAD. */
     assist_box = lv_obj_create(scr);
     lv_obj_remove_style_all(assist_box);
-    lv_obj_set_size(assist_box, 64, 54 + ACC_PAD);
-    lv_obj_set_pos(assist_box, LX + 10, 54);   /* сдвинут вправо на 10 px */
+    lv_obj_set_size(assist_box, 96, 65 + ACC_PAD);
+    lv_obj_set_pos(assist_box, LX + 10, 172 - (65 + ACC_PAD));   /* низ по нижнему краю экрана */
     lv_obj_clear_flag(assist_box, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
-    as_line_l = car_img(assist_box, &img_assist_line_l, ASSIST_LINE_L_X, ASSIST_LINE_L_Y + ACC_PAD, C_GREEN);
-    as_line_r = car_img(assist_box, &img_assist_line_r, ASSIST_LINE_R_X, ASSIST_LINE_R_Y + ACC_PAD, C_GREEN);
-    as_arcs   = car_img(assist_box, &img_assist_arcs,   ASSIST_ARCS_X,   ASSIST_ARCS_Y   + ACC_PAD, C_GREEN);
-    as_front  = car_img(assist_box, &img_assist_front,  ASSIST_FRONT_X,  ASSIST_FRONT_Y  + ACC_PAD, C_GREEN);
+    as_line_l = car_img(assist_box, &img_assist_line_l, ASSIST_LINE_L_X, ASSIST_LINE_L_Y, C_GREEN);
+    as_line_r = car_img(assist_box, &img_assist_line_r, ASSIST_LINE_R_X, ASSIST_LINE_R_Y, C_GREEN);
+    as_arcs   = car_img(assist_box, &img_assist_arcs,   ASSIST_ARCS_X,   ASSIST_ARCS_Y   + ACC_PAD + 4, C_GREEN);
+    as_front  = car_img(assist_box, &img_assist_front_0, ASSIST_FRONT_0_X, ASSIST_FRONT_0_Y + ACC_PAD - ACC_LEAD_LIFT, C_GREEN);
+    /* Фото впереди идёт в своих цветах: перекраска только оттенком в
+       нештатных состояниях (см. update), по умолчанию — без неё.
+       Pivot — верх по центру: zoom уменьшает машину вверх/в стороны. */
+    lv_obj_set_style_img_recolor_opa(as_front, LV_OPA_TRANSP, 0);
+    lv_img_set_pivot(as_front, img_assist_front_0.header.w / 2, 0);
     as_own    = car_img(assist_box, &img_assist_own,    ASSIST_OWN_X,    ASSIST_OWN_Y    + ACC_PAD, C_GREEN);
     lv_obj_add_flag(assist_box, LV_OBJ_FLAG_HIDDEN);
 

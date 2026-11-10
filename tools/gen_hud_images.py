@@ -170,13 +170,11 @@ def elem_masks(kind):
         dr.line(P([(CX - HW + 6, 112), (CX + HW - 6, 112)]), fill=130, width=S)
     return down(under, CW, CH), down(red, CW, CH)
 
-# ---------------------------------------------------------------- значки -----
-AW, AH = 64, 54              # значок ACC / Lane Assist (место прежнего "ACC/LKA")
-
-def car_outline(d, cx, top, w, h, t, erase=False):
+def car_outline(d, cx, top, w, h, t, erase=False, taper=0.0):
     """Машина сзади контуром (стиль контрольных ламп): кабина-трапеция, пояс с
     зеркалами, кузов, фонари, бампер, колёса. erase=True — залить силуэт нулём
-    (чтобы передняя машина закрывала задние)."""
+    (чтобы передняя машина закрывала задние). taper — сужение кузова кверху
+    (0 — без перспективы; для машины впереди — лёгкая перспектива)."""
     cab_b = top + h * 0.40
     body_b = top + h * 0.82
     if erase:
@@ -185,44 +183,152 @@ def car_outline(d, cx, top, w, h, t, erase=False):
                (cx - w * 0.50, cab_b), (cx - w * 0.34, cab_b)]
         d.polygon(P(sil), fill=0)
         return
-    lw = int(t * S)
+    lw = max(1, int(t * S))
     # кабина
     d.line(P([(cx - w * 0.33, cab_b), (cx - w * 0.23, top + t / 2), (cx + w * 0.23, top + t / 2), (cx + w * 0.33, cab_b)]),
            fill=255, width=lw, joint="curve")
     # пояс с зеркалами
     d.line(P([(cx - w * 0.56, cab_b - t * 0.2), (cx + w * 0.56, cab_b - t * 0.2)]), fill=255, width=lw)
-    # кузов
-    rrect(d, (cx - w * 0.47, cab_b, cx + w * 0.47, body_b), h * 0.09, outline=255, width=lw)
+    # кузов: при taper — трапеция (низ шире верха), иначе скруглённый прямоугольник
+    if taper > 0:
+        bb, bt = w * 0.47, w * (0.47 - taper)
+        d.line(P([(cx - bb, body_b), (cx - bt, cab_b), (cx + bt, cab_b), (cx + bb, body_b)]),
+               fill=255, width=lw, joint="curve")
+        d.line(P([(cx - bb, body_b), (cx + bb, body_b)]), fill=255, width=lw)
+    else:
+        rrect(d, (cx - w * 0.47, cab_b, cx + w * 0.47, body_b), h * 0.09, outline=255, width=lw)
     # фонари
     ly = top + h * 0.58
     for sx in (-1, 1):
-        d.line(P([(cx + sx * w * 0.40, ly), (cx + sx * w * 0.20, ly)]), fill=255, width=int(t * 1.25 * S))
+        d.line(P([(cx + sx * w * 0.40, ly), (cx + sx * w * 0.20, ly)]), fill=255, width=max(1, int(t * 1.25 * S)))
     # бампер
-    d.line(P([(cx - w * 0.14, top + h * 0.71), (cx + w * 0.14, top + h * 0.71)]), fill=255, width=int(t * 0.9 * S))
+    d.line(P([(cx - w * 0.14, top + h * 0.71), (cx + w * 0.14, top + h * 0.71)]), fill=255, width=max(1, int(t * 0.9 * S)))
     # колёса
     for sx in (-1, 1):
         x0, x1 = sorted((cx + sx * w * 0.45, cx + sx * w * 0.27))
         rrect(d, (x0, body_b - t / 2, x1, top + h), 0.8, fill=255)
 
-def assist_masks():
-    out = {}
-    m = canvas(AW, AH); car_outline(ImageDraw.Draw(m), AW / 2, 1.5, 23, 15, 1.7); out["front"] = down(m, AW, AH)
-    # волны: верхняя шире, все выпуклые вверх
+# ---------------------------------------------------------------- значки -----
+# Видимая иконка ACC / Lane Assist. TRAVEL — зона хода машины впереди над
+# значком; должна совпадать с ACC_PAD в hud_mockup.c.
+AW, AH = 96, 65
+TRAVEL = 60
+LEAD_LIFT = 30          # ближнее положение машины впереди (ACC_LEAD_LIFT в hud_mockup.c)
+ARC_DY = 4              # сдвиг дуг вниз (в hud_mockup.c: ASSIST_ARCS_Y + ACC_PAD + 4)
+BLOCK_H = AH + TRAVEL
+
+# Машина впереди из фото (tools/icons/front_car.png) либо контуром, если файла нет.
+# Ближняя ширина согласована с капотом (60 px), дальние убывают.
+FRONT_W = 60
+_front_rgba = None
+
+def front_photo_rgba():
+    """Цветная машина из фото: белый фон вырезается заливкой от краёв, тень и
+    водяной знак не попадают. RGB сохраняется, альфа — по силуэту."""
+    global _front_rgba
+    if _front_rgba is not None:
+        return _front_rgba
+    im = Image.open(FRONT_PHOTO).convert("RGB")
+    w, h = im.size
+    # рабочая зона без водяного знака в правом нижнем углу
+    x0, x1 = int(w * 0.10), int(w * 0.90)
+    y0, y1 = int(h * 0.10), int(h * 0.90)
+    sub = im.crop((x0, y0, x1, y1))
+    L = sub.convert("L")
+    # фон — светлые пиксели, связанные с краем
+    bg = L.point(lambda v: 255 if v >= 236 else 0)
+    ImageDraw.floodfill(bg, (0, 0), 128, thresh=0)
+    mask = bg.point(lambda v: 0 if v == 128 else 255)
+    bb = mask.getbbox()
+    dark = L.point(lambda v: 255 if v < 120 else 0)
+    bd = dark.getbbox()
+    if bb and bd:                                   # отрезаем тень под колёсами
+        bb = (bb[0], bb[1], bb[2], min(bb[3], bd[3] + 2))
+    if not bb:
+        bb = (0, 0, sub.size[0], sub.size[1])
+    car_rgb = Image.composite(sub.crop(bb), Image.new("RGB", (bb[2] - bb[0], bb[3] - bb[1]), (0, 0, 0)),
+                              mask.crop(bb))
+    rgba = car_rgb.convert("RGBA")
+    rgba.putalpha(mask.crop(bb))
+    _front_rgba = rgba
+    return rgba
+
+def front_car(scale):
+    """Машина впереди: цветное фото; без файла — контур."""
+    if os.path.exists(FRONT_PHOTO):
+        src = front_photo_rgba()
+        tw = max(6, round(FRONT_W * scale))
+        th = max(6, round(tw * src.size[1] / src.size[0]))
+        s = src.resize((tw, th), Image.LANCZOS)
+        m = Image.new("RGBA", (AW, AH), (0, 0, 0, 0))
+        m.paste(s, ((AW - tw) // 2, 0), s)
+        return m
+    m = canvas(AW, AH)
+    car_outline(ImageDraw.Draw(m), AW / 2, 1.5, 58.5 * 0.83 * scale, 37.3 * 0.83 * scale,
+                max(1.0, 2.2 * scale), taper=0.12)
+    mask = down(m, AW, AH)
+    rgba = Image.new("RGBA", (AW, AH), (0, 0, 0, 0))
+    rgba.paste(Image.new("RGBA", (AW, AH), (200, 200, 200, 255)), (0, 0), mask)
+    return rgba
+
+def hood_mask():
+    """Свой автомобиль — только капот: светлая заливка с затемнением кпереди
+    (вверх), низ шире верха и прижат к краю экрана."""
     m = canvas(AW, AH); d = ImageDraw.Draw(m)
-    for y, hw in ((18.5, 13.5), (22.2, 10.5), (25.9, 7.5)):
-        R = 26.0
+    cx = AW / 2
+    yb, yt = AH - 0.6, AH - 11.0
+    hb_t, hb_b, rt, bump = 26.0, 29.0, 6.0, 2.0
+    pts = [(cx - hb_b, yb), (cx - hb_t, yt + rt)]
+    # левый скруглённый верхний угол (180° -> 270°)
+    for k in range(1, 7):
+        a = math.pi + (math.pi / 2) * k / 6
+        pts.append((cx - hb_t + rt + rt * math.cos(a), yt + rt + rt * math.sin(a)))
+    # верхняя плавная дуга
+    for k in range(1, 25):
+        t = k / 24
+        pts.append((cx - hb_t + rt + (2 * hb_t - 2 * rt) * t, yt - bump * math.sin(math.pi * t)))
+    # правый скруглённый верхний угол (270° -> 360°)
+    for k in range(0, 7):
+        a = -math.pi / 2 + (math.pi / 2) * k / 6
+        pts.append((cx + hb_t - rt + rt * math.cos(a), yt + rt + rt * math.sin(a)))
+    pts += [(cx + hb_t, yt + rt), (cx + hb_b, yb)]
+    d.polygon(P(pts), fill=255)
+
+    # градиент: у нижнего края светлее, кпереди (вверх) темнее
+    grad = Image.new("L", (1, AH * S))
+    gp = grad.load()
+    n = AH * S
+    for yy in range(n):
+        gp[0, yy] = 120 + int(80 * yy / (n - 1))
+    m = ImageChops.multiply(m, grad.resize((AW * S, AH * S), Image.NEAREST))
+    return down(m, AW, AH)
+
+def arcs_mask():
+    """Волны радара ACC: три дуги, выпуклые вверх, по центру."""
+    m = canvas(AW, AH); d = ImageDraw.Draw(m)
+    for y, hw in ((26.0, 15.0), (30.5, 11.5), (35.0, 8.0)):
+        R = 30.0
         a = math.degrees(math.asin(hw / R))
-        d.arc([(AW / 2 - R) * S, (y) * S, (AW / 2 + R) * S, (y + 2 * R) * S], 270 - a, 270 + a, fill=255, width=int(1.9 * S))
-    out["arcs"] = down(m, AW, AH)
-    m = canvas(AW, AH); car_outline(ImageDraw.Draw(m), AW / 2, 29.5, 27, 23.5, 1.9); out["own"] = down(m, AW, AH)
-    # линия полосы (толстая, в перспективе) + треугольник снаружи, указывающий внутрь
-    m = canvas(AW, AH); d = ImageDraw.Draw(m)
-    d.polygon(P([(4.5, 53.5), (8.8, 53.5), (17.2, 28), (14.6, 28)]), fill=255)
-    ty = 41
-    d.polygon(P([(0.5, ty - 3.2), (0.5, ty + 3.2), (5.6, ty)]), fill=255)
-    out["line_l"] = down(m, AW, AH)
-    out["line_r"] = out["line_l"].transpose(Image.FLIP_LEFT_RIGHT)
-    return out
+        d.arc([(AW / 2 - R) * S, y * S, (AW / 2 + R) * S, (y + 2 * R) * S],
+              270 - a, 270 + a, fill=255, width=int(1.9 * S))
+    return down(m, AW, AH)
+
+def lane_line():
+    """Линия полосы на всю высоту блока: тонкая, с заметной перспективой
+    (сходится кверху), без уголков."""
+    m = canvas(AW, BLOCK_H); d = ImageDraw.Draw(m)
+    d.line(P([(2.0, BLOCK_H - 1), (17.0, 1)]), fill=255, width=int(2.2 * S))
+    return down(m, AW, BLOCK_H)
+
+def assist_masks():
+    ll = lane_line()
+    return {
+        "own": hood_mask(),
+        "arcs": arcs_mask(),
+        "front": [front_car(1.0)],   # один размер: в прошивке масштабируется zoom
+        "line_l": ll,
+        "line_r": ll.transpose(Image.FLIP_LEFT_RIGHT),
+    }
 
 def jam_mask():
     """Режим пробки: три машины уступом, передняя закрывает задние."""
@@ -348,10 +454,32 @@ def c_array(name, img):
             f"    .header.cf = LV_IMG_CF_ALPHA_8BIT, .header.always_zero = 0, .header.reserved = 0,\n"
             f"    .header.w = {w}, .header.h = {h}, .data_size = {w * h}, .data = {name}_map,\n}};\n\n")
 
+def c_array_color(name, img):
+    """RGBA -> LV_IMG_CF_TRUE_COLOR_ALPHA (RGB565 + A). В проекте
+    LV_COLOR_16_SWAP = 1, поэтому старший байт RGB565 идёт первым."""
+    w, h = img.size
+    raw = img.tobytes()
+    data = bytearray()
+    for i in range(0, len(raw), 4):
+        r, g, b, a = raw[i], raw[i + 1], raw[i + 2], raw[i + 3]
+        if a == 0:
+            data += b"\x00\x00\x00"
+            continue
+        c = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)
+        data += bytes(((c >> 8) & 0xFF, c & 0xFF, a))
+    rows = []
+    for i in range(0, len(data), 24):
+        rows.append("    " + ",".join(f"0x{v:02x}" for v in data[i:i + 24]) + ",")
+    return (f"static const uint8_t {name}_map[] = {{\n" + "\n".join(rows) + "\n};\n"
+            f"const lv_img_dsc_t {name} = {{\n"
+            f"    .header.cf = LV_IMG_CF_TRUE_COLOR_ALPHA, .header.always_zero = 0, .header.reserved = 0,\n"
+            f"    .header.w = {w}, .header.h = {h}, .data_size = {w * h * 3}, .data = {name}_map,\n}};\n\n")
+
 ICON_SRC = os.environ.get("HUD_ICON_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "icons"))
+FRONT_PHOTO = os.path.join(ICON_SRC, "front_car.png")
 
 def main():
-    items, offs = [], []
+    items, items_color, offs = [], [], []
     outl, fill = blinker_masks()
     items += [("img_blink_l_outline", outl), ("img_blink_l_fill", fill),
               ("img_blink_r_outline", outl.transpose(Image.FLIP_LEFT_RIGHT)),
@@ -374,8 +502,16 @@ def main():
 
     am = assist_masks()
     assist = {}
-    for k in ("own", "front", "arcs", "line_l", "line_r"):
+    for k in ("own", "arcs", "line_l", "line_r"):
         assist[k] = add(f"img_assist_{k}", am[k], f"ASSIST_{k.upper()}")
+    fronts = []
+    for i, im in enumerate(am["front"]):
+        bb = im.getchannel("A").getbbox()
+        c, x, y = (im.crop(bb), bb[0], bb[1]) if bb else (im, 0, 0)
+        fronts.append((c, x, y))
+        items_color.append((f"img_assist_front_{i}", c))
+        offs.append((f"ASSIST_FRONT_{i}", x, y))
+    assist["front"] = fronts[0]          # для превью — ближний (самый крупный) размер
 
     acc_icon = mask_from_file(os.path.join(ICON_SRC, "acc_set.png"), True, 26, margin=12)
     items.append(("img_acc_set", acc_icon))
@@ -393,11 +529,13 @@ def main():
         f.write("/* Сгенерировано tools/gen_hud_images.py — не править вручную */\n")
         f.write("#define LV_LVGL_H_INCLUDE_SIMPLE\n#include \"lvgl.h\"\n\n")
         for n, im in items: f.write(c_array(n, im))
+        for n, im in items_color: f.write(c_array_color(n, im))
     with open(os.path.join(OUT, "hud_images.h"), "w") as f:
         f.write("/* Сгенерировано tools/gen_hud_images.py — не править вручную */\n"
                 "#ifndef HUD_IMAGES_H\n#define HUD_IMAGES_H\n#include \"lvgl.h\"\n\n")
         for n, _ in items: f.write(f"LV_IMG_DECLARE({n});\n")
-        f.write(f"\n/* Смещения: CAR_* внутри области {CW}x{CH}, ASSIST_* внутри {AW}x{AH} */\n")
+        for n, _ in items_color: f.write(f"LV_IMG_DECLARE({n});\n")
+        f.write(f"\n/* Смещения: CAR_* внутри {CW}x{CH}; ASSIST_* (own/front/arcs) внутри {AW}x{AH}, ASSIST_LINE_* внутри {AW}x{BLOCK_H} */\n")
         for n, x, y in offs: f.write(f"#define {n}_X {x}\n#define {n}_Y {y}\n")
         f.write("\n#endif\n")
 
@@ -423,29 +561,36 @@ def main():
     # ---- превью значков: ACC активен + LKA обе линии / LKA одна жёлтая / ACC пассив / пробка / ACC-скорость
     G, Y, W, GR = (40, 230, 40), (255, 200, 0), (235, 235, 235), (150, 150, 150)
     def render_assist(cols):
-        pv = Image.new("RGB", (AW, AH), (0, 0, 0))
+        pv = Image.new("RGB", (AW, BLOCK_H), (0, 0, 0))
         for k, col in cols.items():
             if col is None: continue
             im, x, y = assist[k]
-            pv.paste(Image.new("RGB", im.size, col), (x, y), im)
+            yy = y if k.startswith("line") else y + TRAVEL
+            if k == "front": yy -= LEAD_LIFT          # ближнее положение, как в прошивке
+            if k == "arcs": yy += ARC_DY              # дуги опущены, как в прошивке
+            if im.mode == "RGBA":
+                pv.paste(im, (x, yy), im)             # цветное фото
+            else:
+                pv.paste(Image.new("RGB", im.size, col), (x, yy), im)
         return pv
     variants = [
-        {"own": G, "front": G, "arcs": G, "line_l": G, "line_r": G},
-        {"own": G, "front": G, "arcs": G, "line_l": Y, "line_r": G},
-        {"own": W, "front": W, "arcs": None, "line_l": None, "line_r": None},
-        {"own": G, "front": None, "arcs": None, "line_l": G, "line_r": G},
+        {"own": GR, "front": G, "arcs": G, "line_l": G, "line_r": G},
+        {"own": GR, "front": G, "arcs": G, "line_l": Y, "line_r": G},
+        {"own": GR, "front": W, "arcs": None, "line_l": None, "line_r": None},
+        {"own": GR, "front": None, "arcs": None, "line_l": G, "line_r": G},
     ]
-    sh = Image.new("RGB", (AW * 4 + 40 + 110, AH + 10), (40, 40, 40))
+    sh = Image.new("RGB", (AW * 4 + 50 + 110, BLOCK_H + 10), (40, 40, 40))
     for n, v in enumerate(variants):
-        sh.paste(render_assist(v), (5 + n * (AW + 8), 5))
-    x0 = 5 + 4 * (AW + 8)
+        sh.paste(render_assist(v), (5 + n * (AW + 10), 5))
+    x0 = 5 + 4 * (AW + 10)
     for im, x in ((acc_icon, x0), (jam_icon, x0 + 32), (lim_icon, x0 + 70)):
         tile = Image.new("RGB", im.size, (0, 0, 0)); tile.paste(Image.new("RGB", im.size, G), (0, 0), im)
-        sh.paste(tile, (x, 20))
+        sh.paste(tile, (x, 40))
     sh.resize((sh.width * 4, sh.height * 4), Image.NEAREST).save(os.path.join(TOOLS, "preview_icons.png"))
 
-    total = sum(im.size[0] * im.size[1] for _, im in items)
-    print(f"картинок {len(items)}, данных {total} байт")
+    total = sum(im.size[0] * im.size[1] for _, im in items) + \
+            3 * sum(im.size[0] * im.size[1] for _, im in items_color)
+    print(f"картинок {len(items) + len(items_color)}, данных {total} байт")
 
 if __name__ == "__main__":
     main()

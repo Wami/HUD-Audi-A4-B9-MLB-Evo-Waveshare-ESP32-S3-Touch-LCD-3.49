@@ -390,17 +390,78 @@ static void fake_task(void *)
             can_decode_frame(0x107, false, d, 8);
         }
 
-        /* ACC: 120 км/ч (raw 375), статус по кругу: активен / пассив / выкл */
+        /* --- Демонстрация блока ACC / Lane Assist ---------------------------
+           Цикл 40 с по 5 с; каждая фаза — свой вариант работы блока:
+             0 — всё выключено (блок скрыт);
+             1 — ACC активен, цель едет с дальней дистанции к ближней
+                 (машина проходит все 5 масштабов), полосы зелёные;
+             2 — ACC активен, цель вплотную (крупная зелёная машина);
+             3 — предупреждение: цель красная (acc_object = 2), статус 4;
+             4 — ACC в пассиве (статус 2, скорость задана) — машина серая;
+             5 — ACC активен без цели — только волны радара и свой капот;
+             6 — опасность при выключенном ACC (красная машина, капот серый);
+             7 — Side Assist: левая полоса красная/мигает поверх LKA.
+           ACC_Abstandsindex подобран под шкалу 20..1021 (ACC_LEAD_* в
+           hud_mockup.c): меньше = ближе. */
+        uint32_t acc_t   = t % 40000;
+        uint8_t  acc_ph  = (uint8_t)(acc_t / 5000);
+        uint8_t  a_status = 0, a_object = 0;
+        uint16_t a_abstand = 1023;
+        bool     a_lines = false;      /* MQB: обе полосы зелёные (LED_gruen) */
+        bool     a_swa_i = false, a_swa_w = false;
+
+        switch (acc_ph) {
+        case 0: break;                                            /* всё выключено */
+        case 1:                                                   /* цель приближается */
+            a_status = 3; a_object = 1; a_lines = true;
+            a_abstand = (uint16_t)(1021 - (acc_t % 5000) * 1001 / 5000);
+            break;
+        case 2: a_status = 3; a_object = 1; a_abstand = 20;  a_lines = true; break;
+        case 3: a_status = 4; a_object = 2; a_abstand = 20;  a_lines = true; break;
+        case 4: a_status = 2; a_object = 1; a_abstand = 550; a_lines = true; break;
+        case 5: a_status = 3; a_object = 0;                  a_lines = true; break;
+        case 6: a_status = 0; a_object = 2;                  a_lines = false; break;
+        default:                                                  /* Side Assist */
+            a_status = 3; a_object = 1; a_abstand = 550; a_lines = true;
+            a_swa_i = true; a_swa_w = (acc_t % 5000) < 1200;
+            break;
+        }
+
+        {   /* лог смены фазы — чтобы понимать, что сейчас на экране */
+            static uint8_t acc_ph_prev = 0xFF;
+            static const char *const acc_ph_ru[8] = {
+                "всё выключено", "цель приближается", "цель вплотную",
+                "предупреждение (красная)", "ACC пассив", "ACC без цели",
+                "опасность при выкл. ACC", "Side Assist" };
+            if (acc_ph != acc_ph_prev) {
+                acc_ph_prev = acc_ph;
+                arduino_printf("[FAKE] ACC/LKA: %s\n", acc_ph_ru[acc_ph]);
+            }
+        }
+
         /* ACC_Tempolimit по кругу раз в 6 с: 60, 120, конец ограничения, нет */
         static const uint8_t tl_seq[4] = { 13, 23, 31, 0 };
-        /* цикл 60 с: 0-40 ACC (20-30 с — режим пробки), 40-50 лимитер 80 км/ч, 50-60 лимитер без скорости */
+        /* цикл 60 с: 40-50 лимитер 80 км/ч, 50-60 лимитер без скорости */
         uint32_t c60 = t % 60000;
         bool lim = c60 >= 40000;
+
+        /* MLB-Evo: ACC_12 — заданная скорость, цель, зазор, режим пробки */
         memset(d, 0, 8); put_sig(d, 12, 10, lim ? 1023 : 375); put_sig(d, 0, 5, tl_seq[(t / 6000) % 4]);
-        put_sig(d, 45, 2, (t / 3000) % 2);                              /* машина впереди есть/нет */
+        put_sig(d, 45, 2, a_object);                                    /* машина впереди    */
         put_sig(d, 37, 3, 3);
-        put_sig(d, 62, 2, (c60 >= 20000 && c60 < 30000) ? 2 : 0);      /* STA активен */
+        put_sig(d, 62, 2, (c60 >= 20000 && c60 < 30000) ? 2 : 0);      /* STA активен       */
         can_decode_frame(0x2A6, false, d, 8);
+
+        /* MQB: ACC_02 — статус 61|3, заданная скорость 16|6 (км/ч = 5v+5,
+           63 = не задана), цель 45|2, индекс дистанции 24|10, зазор 37|3 */
+        memset(d, 0, 8);
+        put_sig(d, 61, 3, a_status);
+        put_sig(d, 16, 6, a_status ? 23 : 63);                          /* 23 -> 120 км/ч    */
+        put_sig(d, 45, 2, a_object);
+        put_sig(d, 24, 10, a_abstand);
+        put_sig(d, 37, 3, 3);
+        can_decode_frame(0x30C, false, d, 8);
+
         memset(d, 0, 8); put_sig(d, 12, 10, !lim ? 1022 : (c60 < 50000 ? 250 : 1023));
         can_decode_frame(0x31E, false, d, 8);
 
@@ -408,16 +469,19 @@ static void fake_task(void *)
         memset(d, 0, 8); put_sig(d, 11, 8, 0x5A); put_sig(d, 35, 1, ((t / 200) % 161) > 100);
         can_decode_frame(0x181, false, d, 8);
 
-        /* LKA: зелёный / жёлтый / предупреждение справа, по 5 с */
-        uint32_t lp = (t / 5000) % 3;
+        /* LKA: MQB смотрит только LED_gruen (62) — полосы зелёные или скрыты;
+           для MLB дополнительно задаём уровни линий и предупреждение. */
         memset(d, 0, 8); d[1] = 0x40;
-        if (lp == 0) put_sig(d, 62, 1, 1);
-        if (lp == 1) put_sig(d, 61, 1, 1);
-        if (lp == 2) { put_sig(d, 62, 1, 1); put_sig(d, 57, 1, 1); }
-        put_sig(d, 38, 2, 2); put_sig(d, 36, 2, 2);
+        if (a_lines) {
+            put_sig(d, 62, 1, 1);                        /* LED_gruen: обе зелёные (MQB) */
+            put_sig(d, 38, 2, 2); put_sig(d, 36, 2, 2);  /* MLB: обе линии видны         */
+        }
+        if (acc_ph == 3) put_sig(d, 57, 1, 1);           /* MLB: предупреждение справа   */
+        if (acc_ph == 4) put_sig(d, 38, 2, 1);           /* MLB: левая жёлтая            */
         can_decode_frame(0x397, false, d, 8);
-        static const uint8_t acc_seq[3] = { 3, 2, 0 };
-        memset(d, 0, 8); put_sig(d, 16, 3, lim ? 0 : acc_seq[(t / 8000) % 3]);
+
+        /* MLB-Evo: ACC_14 — статус, тот же, что в фазе демо */
+        memset(d, 0, 8); put_sig(d, 16, 3, a_status);
         can_decode_frame(0x2A8, false, d, 8);
 
         /* поворотники: 0-10 с левый, 10-20 правый, 20-30 аварийка, 30-40 выкл */
@@ -476,13 +540,12 @@ static void fake_task(void *)
             }
         }
 
-        /* Side Assist: слева машина 10-20 с цикла 30 с, на 15-17 с — попытка перестроения */
-        {
-            uint32_t c = t % 30000;
-            memset(d, 0, 8);
-            put_sig(d, 26, 1, c >= 10000 && c < 20000); put_sig(d, 27, 1, c >= 15000 && c < 17000);
-            can_decode_frame(0x30F, false, d, 8);
-        }
+        /* Side Assist: только в последней фазе демо — левая полоса красная,
+           первые 1.2 с фазы — мигание (попытка перестроения). */
+        memset(d, 0, 8);
+        put_sig(d, 26, 1, a_swa_i ? 1 : 0);
+        put_sig(d, 27, 1, (a_swa_i && a_swa_w) ? 1 : 0);
+        can_decode_frame(0x30F, false, d, 8);
 
         /* часы: 1 октября 2026, 14:05:00 + время работы генератора */
         {

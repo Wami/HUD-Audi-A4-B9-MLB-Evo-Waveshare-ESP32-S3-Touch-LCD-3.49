@@ -305,6 +305,17 @@ class IconStore:
                     nib = (byte >> (4 if (x & 1) == 0 else 0)) & 0x0F
                     if nib:
                         px[x, y] = (r, g, b, nib * 17)
+        elif cf == "LV_IMG_CF_TRUE_COLOR_ALPHA":
+            # RGB565 (LV_COLOR_16_SWAP = 1: старший байт первым) + альфа
+            for y in range(h):
+                for x in range(w):
+                    i = (y * w + x) * 3
+                    a = data[i + 2]
+                    if a:
+                        c = (data[i] << 8) | data[i + 1]
+                        px[x, y] = (((c >> 11) & 0x1F) * 255 // 31,
+                                    ((c >> 5) & 0x3F) * 255 // 63,
+                                    (c & 0x1F) * 255 // 31, a)
         else:
             raise ValueError(f"{name}: неподдерживаемый формат {cf}")
         buf = io.BytesIO()
@@ -322,8 +333,8 @@ ICON_MAP = {
     "as_line_l": ("img_assist_line_l", "#4ad94a"),
     "as_line_r": ("img_assist_line_r", "#4ad94a"),
     "as_arcs": ("img_assist_arcs", "#4ad94a"),
-    "as_front": ("img_assist_front", "#4ad94a"),
-    "as_own": ("img_assist_own", "#4ad94a"),
+    "as_front": ("img_assist_front_0", "#4ad94a"),
+    "as_own": ("img_assist_own", "#9a9a9a"),
     "acc_dot": ("img_acc_set", "#4ad94a"),
     "lim_icon": ("img_limiter", "#ffffff"),
     "jam_icon": ("img_traffic_jam", "#4ad94a"),
@@ -628,7 +639,7 @@ def build_elements(L: Layout) -> list[dict]:
     add(R("as_line_r", ru="Правая линия полосы", kind="lane", layer="acc", z=21))
     add(R("as_arcs", ru="Дуги радара ACC", kind="arcs", layer="acc", z=22))
     add(R("as_front", ru="Машина впереди (ACC)", kind="car_front", layer="acc", z=23,
-          dynamic="движется вверх до 60 px по ACC_Abstandsindex"))
+          dynamic="движется вверх до 30 px и плавно уменьшается (zoom), не заходя на дуги"))
     add(R("as_own", ru="Своя машина в ACC", kind="car_own", layer="acc", z=24))
 
     add(R("acc_dot", ru="Значок заданной скорости ACC", kind="icon_acc_set",

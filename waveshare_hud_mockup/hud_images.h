@@ -22,7 +22,6 @@ LV_IMG_DECLARE(img_car_hood);
 LV_IMG_DECLARE(img_car_trunk_under);
 LV_IMG_DECLARE(img_car_trunk);
 LV_IMG_DECLARE(img_assist_own);
-LV_IMG_DECLARE(img_assist_front);
 LV_IMG_DECLARE(img_assist_arcs);
 LV_IMG_DECLARE(img_assist_line_l);
 LV_IMG_DECLARE(img_assist_line_r);
@@ -34,8 +33,9 @@ LV_IMG_DECLARE(img_sign_car);
 LV_IMG_DECLARE(img_fuel_icon);
 LV_IMG_DECLARE(img_cam_icon);
 LV_IMG_DECLARE(img_presense_txt);
+LV_IMG_DECLARE(img_assist_front_0);
 
-/* Смещения: CAR_* внутри области 192x140, ASSIST_* внутри 64x54 */
+/* Смещения: CAR_* внутри 192x140; ASSIST_* (own/front/arcs) внутри 96x65, ASSIST_LINE_* внутри 96x125 */
 #define CAR_BODY_X 64
 #define CAR_BODY_Y 3
 #define CAR_LIGHTS_X 66
@@ -64,15 +64,15 @@ LV_IMG_DECLARE(img_presense_txt);
 #define CAR_TRUNK_UNDER_Y 97
 #define CAR_TRUNK_X 66
 #define CAR_TRUNK_Y 97
-#define ASSIST_OWN_X 14
-#define ASSIST_OWN_Y 27
-#define ASSIST_FRONT_X 16
-#define ASSIST_FRONT_Y 1
-#define ASSIST_ARCS_X 16
-#define ASSIST_ARCS_Y 16
+#define ASSIST_OWN_X 17
+#define ASSIST_OWN_Y 49
+#define ASSIST_ARCS_X 31
+#define ASSIST_ARCS_Y 23
 #define ASSIST_LINE_L_X 0
-#define ASSIST_LINE_L_Y 25
-#define ASSIST_LINE_R_X 44
-#define ASSIST_LINE_R_Y 25
+#define ASSIST_LINE_L_Y 0
+#define ASSIST_LINE_R_X 75
+#define ASSIST_LINE_R_Y 0
+#define ASSIST_FRONT_0_X 18
+#define ASSIST_FRONT_0_Y 0
 
 #endif
