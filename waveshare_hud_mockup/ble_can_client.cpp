@@ -465,8 +465,11 @@ static void fake_task(void *)
         memset(d, 0, 8); put_sig(d, 12, 10, !lim ? 1022 : (c60 < 50000 ? 250 : 1023));
         can_decode_frame(0x31E, false, d, 8);
 
-        /* VZE: неизвестный код 0x5A (-> берётся Tempolimit), превышение, если скорость > 100 */
-        memset(d, 0, 8); put_sig(d, 11, 8, 0x5A); put_sig(d, 35, 1, ((t / 200) % 161) > 100);
+        /* VZE: код ограничения по кругу (линейная формула: км/ч = 5·код):
+           60, 80, 100, 120; превышение, если скорость > 100 */
+        static const uint8_t vze_seq[4] = { 12, 16, 20, 24 };
+        memset(d, 0, 8); put_sig(d, 11, 8, vze_seq[(t / 6000) % 4]);
+        put_sig(d, 35, 1, ((t / 200) % 161) > 100);
         can_decode_frame(0x181, false, d, 8);
 
         /* LKA: MQB смотрит только LED_gruen (62) — полосы зелёные или скрыты;
