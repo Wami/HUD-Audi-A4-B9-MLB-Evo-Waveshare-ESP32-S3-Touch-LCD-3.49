@@ -157,7 +157,7 @@ extern "C" {
 #define C_LANES_KIND   0x8a8a8a
 
 #define TOP_BAR_W    8           /* HUD_NAV_BAR_TOP: вертикальная полоска у правого края */
-#define TOP_BAR_H    140
+#define TOP_BAR_H    172         /* на всю высоту экрана, от y=0 до нижнего края */
 #if HUD_NAV_BAR_TOP
 #define NAV_DY       36          /* статичные стрелки: ниже строки дистанции, смещены вниз к центру зоны */
 #define ANIM_DY      22          /* кадр анимации 192x130: подтянут к строке дистанции + вниз 7 px */
@@ -2720,7 +2720,7 @@ void build_hud_mockup(void)
         top_bar = lv_obj_create(scr);
         lv_obj_remove_style_all(top_bar);
         lv_obj_set_size(top_bar, TOP_BAR_W, TOP_BAR_H);
-        lv_obj_set_pos(top_bar, 640 - TOP_BAR_W, 5);       /* правый край, ниже строки дистанции */
+        lv_obj_set_pos(top_bar, 640 - TOP_BAR_W, 0);       /* правый край, на всю высоту экрана */
         lv_obj_set_style_radius(top_bar, TOP_BAR_W / 2, 0);
         lv_obj_set_style_bg_color(top_bar, lv_color_hex(C_BAR_OFF), 0);
         lv_obj_set_style_bg_opa(top_bar, LV_OPA_COVER, 0);

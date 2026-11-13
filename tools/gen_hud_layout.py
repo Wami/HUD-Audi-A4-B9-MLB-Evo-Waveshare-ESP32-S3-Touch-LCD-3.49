@@ -775,7 +775,8 @@ def build_elements(L: Layout) -> list[dict]:
               source=L.source("exit_lbl")))
     add(R("top_bar", ru="Шкала прогресса до манёвра", kind="bar_bg", layer="main", z=27))
     add(synth("top_fill", "Заполнение шкалы прогресса", "bar_fill",
-              632, 56, 8, 84, "main", 28,
+              640 - L.num("TOP_BAR_W"), L.num("TOP_BAR_H") - 84, L.num("TOP_BAR_W"), 84,
+              "main", 28,
               dynamic="высота от 0 до TOP_BAR_H-1, растёт снизу вверх",
               source=L.source("top_bar")))
     add(synth("anim_img", "Анимированная стрелка", "anim",

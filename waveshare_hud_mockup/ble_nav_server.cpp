@@ -72,7 +72,8 @@ public:
         taskEXIT_CRITICAL(&s_mux);
         if (HUD_LOG_BLE && applied && (uint32_t)(now - s_log_ms) >= 1000u) {
             s_log_ms = now;
-            arduino_printf("[nav] G1=%d/%u/%lu G11=%d/%u G5=%d/%u G6=%d/%u G8=%d/%lu/%lu G9=%d %.5f,%.5f\n",
+            arduino_printf("[nav] G0=%d/%u G1=%d/%u/%lu G11=%d/%u G5=%d/%u G6=%d/%u G8=%d/%lu/%lu G9=%d %.5f,%.5f G12=%d/%u%s\n",
+                           snapshot.session.present, (unsigned)snapshot.session.mode,
                            snapshot.maneuver.present, (unsigned)snapshot.maneuver.kind,
                            (unsigned long)snapshot.maneuver.distance_m,
                            snapshot.roundabout_exit.present, (unsigned)snapshot.roundabout_exit.exit_no,
@@ -80,7 +81,9 @@ public:
                            snapshot.camera.present, (unsigned)snapshot.camera.distance_m,
                            snapshot.remaining.present, (unsigned long)snapshot.remaining.distance_m,
                            (unsigned long)snapshot.remaining.time_s,
-                           position.valid, position.lat, position.lon);
+                           position.valid, position.lat, position.lon,
+                           snapshot.lanes_display.present, (unsigned)snapshot.lanes_display.count,
+                           snapshot.lanes_v2.present ? " v2" : (snapshot.lanes.present ? " g2" : ""));
         }
     }
 };
