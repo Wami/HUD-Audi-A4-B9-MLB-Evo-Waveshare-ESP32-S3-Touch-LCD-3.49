@@ -205,3 +205,21 @@ uint32_t nav_anim_threshold_m(uint16_t speed_kmh)
                (uint32_t)(HUD_ANIM_DIST_FAR_M - HUD_ANIM_DIST_NEAR_M) /
                (uint32_t)(HUD_ANIM_SPD_HI_KMH - HUD_ANIM_SPD_LO_KMH);
 }
+
+/* Lane panel for the renderer: nav_proto already merged G12 over G2 into
+   snapshot.lanes_display, so the bridge only applies the same session gate as
+   nav_bridge_apply() and checks freshness. Idle carries no lanes; the sender
+   must not send them while rerouting (spec 7.1 rules 7-8). */
+bool nav_bridge_lanes(nav_lanes_v2_t *out, uint32_t now_ms)
+{
+    nav_state_t state;
+    if (!nav_server_copy(&state)) return false;
+    if (!nav_proto_state_fresh(&state, now_ms)) return false;
+    const nav_session_t *session = &state.snapshot.session;
+    if (!session->present) return false;
+    if (session->mode == NAV_MODE_IDLE) return false;
+    const nav_lanes_v2_t *lanes = &state.snapshot.lanes_display;
+    if (!lanes->present || lanes->count == 0) return false;
+    if (out != NULL) *out = *lanes;
+    return true;
+}

@@ -23,7 +23,7 @@ extern "C" {
 #define NAV_PROTO_MAX_TEXT_BYTES 64
 #define NAV_PROTO_STREET_BYTES 65
 #define NAV_PROTO_LANE_COUNT 8
-#define NAV_PROTO_GROUP_COUNT 13
+#define NAV_PROTO_GROUP_COUNT 14
 
 typedef struct {
     bool present;
@@ -46,6 +46,17 @@ typedef struct {
     uint8_t count;
     uint8_t lanes[NAV_PROTO_LANE_COUNT];
 } nav_lanes_t;
+
+/* G12 lanes v2: one cell may carry a set of directions plus a lane kind.
+   kind and recommended are stored per lane; kind 5..15 is kept as received
+   (forward compatibility, drawn as a regular lane). */
+typedef struct {
+    bool present;
+    uint8_t count;
+    uint16_t mask[NAV_PROTO_LANE_COUNT];
+    uint8_t kind[NAV_PROTO_LANE_COUNT];
+    bool recommended[NAV_PROTO_LANE_COUNT];
+} nav_lanes_v2_t;
 
 typedef struct {
     bool present;
@@ -97,7 +108,9 @@ typedef struct {
     nav_session_t session;
     nav_maneuver_t maneuver;
     nav_roundabout_exit_t roundabout_exit;
-    nav_lanes_t lanes;
+    nav_lanes_t lanes;              /* G2 as received: one direction byte per cell */
+    nav_lanes_v2_t lanes_v2;        /* G12 as received */
+    nav_lanes_v2_t lanes_display;   /* panel to draw: G12 when valid, otherwise G2 */
     nav_text_t next_street;
     nav_text_t current_street;
     nav_speed_limit_t speed_limit;
@@ -145,8 +158,8 @@ void nav_proto_init(nav_state_t *state);
    complete, valid message was applied. */
 bool nav_proto_on_write(nav_state_t *state, const uint8_t *data, size_t len, uint32_t now_ms);
 
-/* Watchdog: call periodically. Sets stale after 3 s and clears G1..G8 after
-   15 s; hides a position older than 5 s. */
+/* Watchdog: call periodically. Sets stale after 3 s and clears the snapshot
+   zones (G1..G8, G11, G12) after 15 s; hides a position older than 5 s. */
 void nav_proto_tick(nav_state_t *state, uint32_t now_ms);
 
 bool nav_proto_state_fresh(const nav_state_t *state, uint32_t now_ms);

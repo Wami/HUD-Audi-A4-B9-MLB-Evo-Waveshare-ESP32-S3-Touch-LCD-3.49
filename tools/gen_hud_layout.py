@@ -5,7 +5,7 @@ gen_hud_layout.py — интерактивная раскладка HUD в docs/
 
 Координаты статических элементов читаются из waveshare_hud_mockup/hud_mockup.c
 (вызовы lv_obj_set_pos / lv_obj_set_size и #define), размеры картинок — из
-hud_images.c / hud_nav_images.c, высота строки шрифтов — из hud_font_*.c.
+hud_images.c / hud_nav_images.c / hud_lane_images.c, высота строки шрифтов — из hud_font_*.c.
 Скрипт не хранит копию координат: при изменении кода HTML пересобирается.
 
 Запуск (из корня репозитория прошивки):
@@ -253,7 +253,7 @@ class IconStore:
     def __init__(self) -> None:
         self.maps: dict[str, bytes] = {}
         self.desc: dict[str, dict] = {}
-        for path in (HUD / "hud_images.c", HUD / "hud_nav_images.c"):
+        for path in (HUD / "hud_images.c", HUD / "hud_nav_images.c", HUD / "hud_lane_images.c"):
             text = strip_comments(path.read_text(encoding="utf-8"))
             for m in re.finditer(r"static\s+const\s+uint8_t\s+(\w+)\s*\[\]\s*=\s*\{(.*?)\};",
                                  text, flags=re.S):
@@ -367,7 +367,7 @@ class Layout:
     def __init__(self) -> None:
         self.sym = Symbols()
         for name in ("user_config.h", "hud_config.h", "hud_images.h",
-                     "hud_nav_images.h", "hud_mockup.c"):
+                     "hud_nav_images.h", "hud_lane_images.h", "hud_mockup.c"):
             parse_defines(HUD / name, self.sym)
         # локальные переменные build_hud_mockup()
         self.sym.set("LX", "0")
@@ -546,13 +546,19 @@ class Layout:
 # Описание элементов
 # ---------------------------------------------------------------------------
 
+# Панель полос (G12/G2): 8 знаков — максимум, который присылает протокол.
+LANES_MAX_CELLS = 8
+LANES_MIN_ARROW = 22      # минимальная читаемая сторона знака
+LANES_RIGHT_LIMIT = 438   # левый край route_lbl / route_time_lbl
+
 SYNTHETIC = {
     "spd_outline", "acc_sq", "car_body", "car_lights", "ps_txt",
     "sign_lbl", "cm_lim", "arrow_road", "arrow_img",
     "car_fl", "car_fr", "car_rl", "car_rr", "car_hood", "car_trunk",
     "nav_arrow",
     "zone_acc", "zone_speed", "zone_nav",
-}
+} | {f"lane_{part}_{i}" for i in range(LANES_MAX_CELLS)
+     for part in ("arrow", "kind")}
 
 LAYERS = [
     ("main", "Основной экран", True),
@@ -560,6 +566,7 @@ LAYERS = [
     ("sign", "Обычный знак", False),
     ("sign_details", "Детали знака", False),
     ("camera", "Знак камеры", True),
+    ("lanes", "Панель полос", True),
     ("acc", "ACC / LKA", True),
     ("limiter", "Лимитер", False),
     ("nav", "Навигация", True),
@@ -690,9 +697,47 @@ def build_elements(L: Layout) -> list[dict]:
     add(R("fuel_bar", ru="Полоска расхода топлива", kind="bar", layer="fuel", z=26,
           y=103, h=69, dynamic="высота от расхода, растёт снизу вверх"))
     add(R("route_lbl", ru="Маршрут: длина", kind="text", layer="main", z=30,
-          sample="113 км", font=22, align="left", color="#8c8c8c"))
+          sample="113 км", font=22, color="#8c8c8c"))
     add(R("route_time_lbl", ru="Маршрут: остаток времени", kind="text", layer="main", z=30,
-          sample="11:59", font=22, align="left", color="#8c8c8c"))
+          sample="11:59", font=22, color="#8c8c8c"))
+
+    # ---- панель полос навигации (G12/G2) ---------------------------------
+    # Панель — один объект LVGL: знаки и пиктограммы рисуются в её обработчике
+    # DRAW_POST, отдельных объектов нет (иначе пул LVGL кончается и прошивка
+    # падает). Знаки стоят плотной группой по центру и растут от нижнего края
+    # экрана; в макете — худший случай, 8 полос: ширина (LANES_W - просветы)/8.
+    # Знаки начинаются в центре низа, поэтому составная полоса — две маски поверх
+    # друг друга (одна стрелка с веткой), отдельного слота ей не нужно.
+    add(R("lanes_panel", ru="Панель полос навигации (G12/G2)", kind="lanes_panel",
+          layer="lanes", z=35,
+          dynamic="видна только при свежих полосах с телефона; count 1..8; знаки по центру"))
+    lpx, lpy = L.absolute("lanes_panel")
+    lp_w = L.num("LANES_W")
+    gap = L.num("LANES_GAP")
+    arrow_h = L.num("LANE_ARROW_IMG_H")
+    arrow_y = L.num("LANES_ARROW_Y")
+    kind_w = L.num("LANE_KIND_IMG_W")
+    kind_h = L.num("LANE_KIND_IMG_H")
+    kind_y = L.num("LANES_KIND_Y")
+    slot_w = (lp_w - gap * (LANES_MAX_CELLS - 1)) // LANES_MAX_CELLS
+    arrow_w = slot_w
+    total = LANES_MAX_CELLS * arrow_w + (LANES_MAX_CELLS - 1) * gap
+    arrow_x0 = lpx + (lp_w - total) // 2
+    arrow_top = lpy + arrow_y
+    for i in range(LANES_MAX_CELLS):
+        cx = arrow_x0 + i * (arrow_w + gap)
+        add(synth(f"lane_arrow_{i}", f"Знак полосы {i + 1} (рисуется в панели)", "lane_arrow",
+                  cx, arrow_top, arrow_w, arrow_h, "lanes", 37, color="#ffffff",
+                  img=f"img_lane{arrow_w}_straight", img_color="#ffffff",
+                  dynamic="13 знаков — высокие маски tools/gen_lane_images.py (25/30/35/40 × 48); "
+                          "mask=0 — знака нет; составная — две маски поверх друг друга (стрелка с веткой); "
+                          "при count<8 знак шире, группа по центру"))
+        add(synth(f"lane_kind_{i}", f"Тип полосы {i + 1} (рисуется в панели)", "lane_kind",
+                  cx + (arrow_w - kind_w) // 2, lpy + kind_y, kind_w, kind_h,
+                  "lanes", 38, color="#8a8a8a",
+                  img="img_lanekind_bus", img_color="#8a8a8a",
+                  dynamic="только kind 1..4 (автобус/трамвай/вело/такси); kind>4 — без пиктограммы; "
+                          "лежит поверх стрелки на затемнённой подложке"))
 
     # ---- навигация -------------------------------------------------------
     add(R("arrow_ph", ru="Контейнер навигации", kind="box", layer="nav", z=20))
@@ -887,6 +932,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   .el.camera_sq { background: #ffcc00; border-radius: 6px; }
   .el.camera_disc { border-radius: 50%; background: #000; border: 2px solid #8c8c8c; }
   .el.lane { background: rgba(74,217,74,.45); border-radius: 2px; }
+  .el.lanes_panel { background: rgba(13,17,23,.88); border: none; border-radius: 10px; }
   .el.arcs, .el.car_own, .el.car_front, .el.icon_cam, .el.icon_acc_set,
   .el.icon_lim, .el.icon_jam, .el.icon_fuel, .el.road, .el.arrow,
   .el.next_arrow, .el.anim, .el.car_body, .el.car_lights, .el.triangle,
@@ -978,7 +1024,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   <h1>Раскладка HUD — 640×172</h1>
   <div class="sub">
     Сгенерировано из <code>waveshare_hud_mockup/hud_mockup.c</code>.
-    Иконки — реальные ALPHA-маски из <code>hud_images.c</code> / <code>hud_nav_images.c</code>.
+    Иконки — реальные ALPHA-маски из <code>hud_images.c</code> / <code>hud_nav_images.c</code> /
+    <code>hud_lane_images.c</code>.
     Вложенные объекты (знак камеры, стрелка, ACC) рисуются одной иконкой,
     но рамка показывается у каждого объекта. Клик копирует id верхнего объекта
     и подсвечивает строку в таблице; клик по строке подсвечивает объект.
@@ -1048,6 +1095,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       <code>arrow_img</code>; рамка блока включается галочкой «блоки».
       Кадр анимированной стрелки из <code>arrows.bin</code> требует LZ4; в этом слое
       показана реальная статичная маска из <code>hud_nav_images.c</code>.
+      Знаки полос — маски <code>hud_lane_images.c</code> в худшем случае (8 полос).
       Команда обновления: <code>python3 tools/gen_hud_layout.py</code>,
       проверка: <code>python3 tools/gen_hud_layout.py --check</code>.
     </div>
@@ -1098,6 +1146,16 @@ function art(e) {
         <path d="M28 3 l3 -3 M31 6 l4 -1 M27 0 l1 -3" stroke="#fff" stroke-width="1.4"/>`);
     case 'lane':
       return `<div style="width:100%;height:100%;background:rgba(74,217,74,.35);border-radius:2px"></div>`;
+    case 'lanes_panel':
+      return '';
+    case 'lane_arrow':
+      return svg(w, h, `<path d="M${w / 2} ${h - 1} L${w / 2} 3
+        M${w / 2} 3 L${w / 2 - w * 0.2} ${h * 0.4} M${w / 2} 3 L${w / 2 + w * 0.2} ${h * 0.4}"
+        fill="none" stroke="${e.color || '#ffffff'}" stroke-width="${Math.max(2, Math.round(w / 7))}"
+        stroke-linecap="round" stroke-linejoin="round"/>`);
+    case 'lane_kind':
+      return svg(w, h, `<rect x="0.5" y="1" width="${w - 1}" height="${h - 2}" rx="1"
+        fill="none" stroke="${e.color || '#8a8a8a'}" stroke-width="1"/>`);
     case 'arcs':
       return svg(w, h, `
         <path d="M4 ${h-2} Q ${w/2} ${-h*0.4} ${w-4} ${h-2}" fill="none" stroke="#4ad94a" stroke-width="1.6"/>
@@ -1173,6 +1231,7 @@ function layerOn(name) {
 
 const BORDER_COLORS = {
   main: '#4fc3ff', sign: '#ff6b6b', sign_details: '#ff9f43', camera: '#ff8c00',
+  lanes: '#38bdf8',
   acc: '#5ee65e', limiter: '#c8ff5e', nav: '#ffa640', roundabout: '#ffd24a',
   overspeed: '#ff4d4d', accel: '#ff8c42', fuel: '#9aa7b4', signals: '#3ddc84',
   swa: '#ff4d4d', car: '#e6e6e6', presense: '#ff4d4d', anim: '#4fc3ff',
@@ -1576,6 +1635,73 @@ def validate(elements: list[dict], layout: Layout) -> list[str]:
     return errors
 
 
+def check_lanes(elements: list[dict]) -> list[str]:
+    """Геометрия панели полос: знаки внутри панели и ни на что не заезжают.
+
+    Проверяется худший случай — 8 полос (столько присылает протокол максимум):
+    знаки стоят плотной группой по центру, не налезают друг на друга и остаются
+    читаемыми (>= LANES_MIN_ARROW px). cm_dist намеренно не проверяется: он
+    скрыт, пока панель видима.
+    """
+    errors: list[str] = []
+    by = {e["id"]: e for e in elements}
+
+    def rect(name: str):
+        e = by.get(name)
+        return (e["x"], e["y"], e["w"], e["h"]) if e else None
+
+    def inside(a, b) -> bool:
+        return (a[0] >= b[0] and a[1] >= b[1] and
+                a[0] + a[2] <= b[0] + b[2] and a[1] + a[3] <= b[1] + b[3])
+
+    def overlap(a, b) -> bool:
+        return (a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and
+                a[1] < b[1] + b[3] and b[1] < a[1] + a[3])
+
+    panel = rect("lanes_panel")
+    if panel is None:
+        return ["lanes_panel: нет элемента панели полос"]
+
+    if panel[0] + panel[2] > LANES_RIGHT_LIMIT:
+        errors.append(f"lanes_panel: правый край {panel[0] + panel[2]} заходит за "
+                      f"x={LANES_RIGHT_LIMIT} (route_lbl / route_time_lbl)")
+
+    arrows = [rect(f"lane_arrow_{i}") for i in range(LANES_MAX_CELLS)]
+    if all(a is not None for a in arrows):
+        if arrows[0][2] < LANES_MIN_ARROW:
+            errors.append(f"lanes_panel: знак {arrows[0][2]} px < {LANES_MIN_ARROW} px "
+                          f"при {LANES_MAX_CELLS} полосах")
+        for i, a in enumerate(arrows):
+            if not inside(a, panel):
+                errors.append(f"lane_arrow_{i}: {a} выходит за панель {panel}")
+        for i in range(1, LANES_MAX_CELLS):
+            if arrows[i][0] < arrows[i - 1][0] + arrows[i - 1][2]:
+                errors.append(f"lane_arrow_{i}: нахлёст с lane_arrow_{i - 1}")
+        # Группа знаков должна быть по центру панели (допуск 1 px на нечётную ширину).
+        left = arrows[0][0] - panel[0]
+        right = panel[0] + panel[2] - (arrows[-1][0] + arrows[-1][2])
+        if abs(left - right) > 1:
+            errors.append(f"lanes_panel: группа знаков не по центру (слева {left} px, "
+                          f"справа {right} px)")
+    else:
+        errors.append("lanes_panel: нет элементов lane_arrow_0..7")
+
+    for i in range(LANES_MAX_CELLS):
+        name = f"lane_kind_{i}"
+        r = rect(name)
+        if r is None:
+            errors.append(f"{name}: нет элемента")
+        elif not inside(r, panel):
+            errors.append(f"{name}: {r} выходит за панель {panel}")
+
+    for other in ("route_lbl", "route_time_lbl", "cm_eye", "cm_sq", "acc_speed_lbl"):
+        o = rect(other)
+        if o and overlap(panel, o):
+            errors.append(f"lanes_panel: перекрывает {other} {o}")
+
+    return errors
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Интерактивная раскладка HUD → docs/hud_layout.html")
     ap.add_argument("--check", action="store_true", help="не писать файл, проверить актуальность")
@@ -1585,6 +1711,7 @@ def main() -> int:
     layout = Layout()
     elements = build_elements(layout)
     errors = validate(elements, layout)
+    errors += check_lanes(elements)
     if errors:
         for err in errors:
             print("ошибка: " + err, file=sys.stderr)

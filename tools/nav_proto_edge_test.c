@@ -58,6 +58,19 @@ static void put_u16(uint8_t *p, uint16_t value)
     p[1] = (uint8_t)(value >> 8);
 }
 
+/* G12 value for 1..8 lanes: count + (mask u16 LE, flags u8) per lane. */
+static size_t add_g12(uint8_t *buf, size_t n, uint8_t count, const uint16_t *masks,
+                      const uint8_t *flags)
+{
+    uint8_t value[1 + 3 * 8];
+    value[0] = count;
+    for (uint8_t i = 0; i < count && i < 8; i++) {
+        put_u16(value + 1 + 3 * i, masks[i]);
+        value[3 + 3 * i] = flags[i];
+    }
+    return add_tlv(buf, n, NAV_GROUP_G12_LANES_V2, value, (uint8_t)(1 + 3 * count));
+}
+
 static void put_g9(uint8_t *v, double lat, double lon, float speed, float bearing,
                    float accuracy, int64_t timestamp)
 {
@@ -249,7 +262,8 @@ int main(void)
         CHECK(!state.snapshot.remaining.present, "G8 zero: group absent");
     }
 
-    /* G2: invalid count, reserved bits and unknown direction drop the group. */
+    /* G2: reserved bits and a broken length drop the group; direction 0 and
+       6..15 keep the lane with mask 0 (spec 5.3, 6.5). */
     {
         nav_proto_init(&state);
         size_t t = 0;
@@ -266,7 +280,10 @@ int main(void)
         t = add_tlv(tlvs, t, NAV_GROUP_G2_LANES, g2, 2);
         n = state_with(msg, 27, t);
         CHECK(nav_proto_on_write(&state, msg, n, 1000), "G2 dir 6: snapshot accepted");
-        CHECK(!state.snapshot.lanes.present, "G2 dir 6: group absent");
+        CHECK(state.snapshot.lanes.present && state.snapshot.lanes.count == 1,
+              "G2 dir 6: lane kept");
+        CHECK(state.snapshot.lanes_display.present && state.snapshot.lanes_display.mask[0] == 0,
+              "G2 dir 6: mask 0");
 
         nav_proto_init(&state);
         t = 0;
@@ -276,6 +293,34 @@ int main(void)
         n = state_with(msg, 28, t);
         CHECK(nav_proto_on_write(&state, msg, n, 1000), "G2 mismatch: snapshot accepted");
         CHECK(!state.snapshot.lanes.present, "G2 mismatch: group absent");
+    }
+
+    /* G2: directions 0 and 6..15 give mask 0 and do not shift the neighbours. */
+    {
+        static const uint8_t directions[6] = { 0, 6, 9, 15, 1, 3 };
+        uint8_t g0 = 1, g2[1 + sizeof directions];
+        g2[0] = (uint8_t)sizeof directions;
+        memcpy(g2 + 1, directions, sizeof directions);
+
+        nav_proto_init(&state);
+        size_t t = 0;
+        t = add_tlv(tlvs, t, NAV_GROUP_G0_SESSION, &g0, 1);
+        t = add_tlv(tlvs, t, NAV_GROUP_G2_LANES, g2, (uint8_t)sizeof g2);
+        size_t n = state_with(msg, 29, t);
+        CHECK(nav_proto_on_write(&state, msg, n, 1000), "G2 unknown dirs: snapshot accepted");
+        CHECK(state.snapshot.lanes.present && state.snapshot.lanes.count == 6,
+              "G2 unknown dirs: all six lanes kept");
+        CHECK(state.snapshot.lanes_display.present && state.snapshot.lanes_display.count == 6,
+              "G2 unknown dirs: display keeps six cells");
+        CHECK(state.snapshot.lanes_display.mask[0] == 0 && state.snapshot.lanes_display.mask[1] == 0 &&
+              state.snapshot.lanes_display.mask[2] == 0 && state.snapshot.lanes_display.mask[3] == 0,
+              "G2 dirs 0/6/9/15: mask 0");
+        CHECK(state.snapshot.lanes_display.mask[4] == NAV_LANE_MANEUVER_MASK_STRAIGHT &&
+              state.snapshot.lanes_display.mask[5] == NAV_LANE_MANEUVER_MASK_RIGHT90,
+              "G2 dirs 1/3: bit 0 and bit 6, no shift");
+        CHECK(!state.snapshot.lanes_display.recommended[0] &&
+              state.snapshot.lanes_display.kind[0] == NAV_LANE_KIND_REGULAR,
+              "G2 fallback: not recommended, kind regular");
     }
 
     /* Text: invalid UTF-8 drops the group; 65 bytes trim to a code-point boundary. */
@@ -346,6 +391,126 @@ int main(void)
         CHECK(nav_proto_on_write(&state, msg, n, 1000), "G11 len 2: snapshot accepted");
         CHECK(!state.snapshot.roundabout_exit.present, "G11 len 2: group absent");
         CHECK(state.bad_lengths == 1, "G11 len 2: bad length counted");
+    }
+
+    /* G12: mask 0 keeps the cell, kind 5..15 travels as is and is drawn regular. */
+    {
+        static const uint16_t masks[3] = { NAV_LANE_MANEUVER_MASK_STRAIGHT, 0,
+                                           NAV_LANE_MANEUVER_MASK_LEFT90 };
+        static const uint8_t flags[3] = { NAV_LANE_V2_FLAGS_RECOMMENDED, 5, 0 };
+        uint8_t g0 = 1;
+
+        nav_proto_init(&state);
+        size_t t = 0;
+        t = add_tlv(tlvs, t, NAV_GROUP_G0_SESSION, &g0, 1);
+        t = add_g12(tlvs, t, 3, masks, flags);
+        size_t n = state_with(msg, 36, t);
+        CHECK(nav_proto_on_write(&state, msg, n, 1000), "G12 mask 0: snapshot accepted");
+        CHECK(state.snapshot.lanes_v2.present && state.snapshot.lanes_v2.count == 3,
+              "G12 mask 0: three cells");
+        CHECK(state.snapshot.lanes_display.mask[1] == 0, "G12 mask 0: middle cell has no arrow");
+        CHECK(state.snapshot.lanes_display.mask[2] == NAV_LANE_MANEUVER_MASK_LEFT90,
+              "G12 mask 0: right neighbour not shifted");
+        CHECK(state.snapshot.lanes_display.kind[1] == 5, "G12 kind 5: kept as received");
+        CHECK(state.snapshot.lanes_display.recommended[0] &&
+              !state.snapshot.lanes_display.recommended[1], "G12: recommended flag per cell");
+        CHECK(!state.snapshot.lanes.present, "G12: G2 slot empty");
+        CHECK(state.groups_rx[NAV_GROUP_G12_LANES_V2] == 1, "G12: counted in group counters");
+    }
+
+    /* G2 and G12 in one snapshot: TLV order is arbitrary, G12 wins. */
+    {
+        static const uint8_t g2[4] = { 3, 0x81, 0x01, 0x02 };
+        static const uint16_t masks[1] = { NAV_LANE_MANEUVER_MASK_RIGHT90 };
+        static const uint8_t flags[1] = { NAV_LANE_V2_FLAGS_RECOMMENDED };
+        uint8_t g0 = 1;
+
+        for (int g2_first = 0; g2_first < 2; g2_first++) {
+            nav_proto_init(&state);
+            size_t t = 0;
+            t = add_tlv(tlvs, t, NAV_GROUP_G0_SESSION, &g0, 1);
+            if (g2_first) {
+                t = add_tlv(tlvs, t, NAV_GROUP_G2_LANES, g2, (uint8_t)sizeof g2);
+                t = add_g12(tlvs, t, 1, masks, flags);
+            } else {
+                t = add_g12(tlvs, t, 1, masks, flags);
+                t = add_tlv(tlvs, t, NAV_GROUP_G2_LANES, g2, (uint8_t)sizeof g2);
+            }
+            size_t n = state_with(msg, (uint32_t)(37 + g2_first), t);
+            CHECK(nav_proto_on_write(&state, msg, n, 1000), "G2+G12: snapshot accepted");
+            CHECK(state.snapshot.lanes.present && state.snapshot.lanes_v2.present,
+                  "G2+G12: both slots parsed");
+            CHECK(state.snapshot.lanes_display.count == 1 &&
+                  state.snapshot.lanes_display.mask[0] == NAV_LANE_MANEUVER_MASK_RIGHT90,
+                  "G2+G12: G12 wins in either TLV order");
+        }
+    }
+
+    /* Duplicate G12 inside one snapshot: the last occurrence wins, so a broken
+       duplicate must clear the valid one and fall back to G2 (spec 4, 5.12). */
+    {
+        static const uint8_t g2[4] = { 3, 0x83, 0x01, 0x02 };
+        static const uint8_t good[7] = { 2, 0x01, 0x00, 0x80, 0x04, 0x00, 0x00 };
+        static const uint8_t bad[3] = { 2, 0x01, 0x00 };                  /* len 3 != 1+3*2 */
+        uint8_t g0 = 1;
+
+        nav_proto_init(&state);
+        size_t t = 0;
+        t = add_tlv(tlvs, t, NAV_GROUP_G0_SESSION, &g0, 1);
+        t = add_tlv(tlvs, t, NAV_GROUP_G12_LANES_V2, good, (uint8_t)sizeof good);
+        t = add_tlv(tlvs, t, NAV_GROUP_G2_LANES, g2, (uint8_t)sizeof g2);
+        size_t n = state_with(msg, 60, t);
+        CHECK(nav_proto_on_write(&state, msg, n, 1000), "dup G12: snapshot accepted");
+        CHECK(state.snapshot.lanes_v2.present && state.snapshot.lanes_display.mask[0] == 1,
+              "dup G12: valid group used");
+
+        nav_proto_init(&state);
+        t = 0;
+        t = add_tlv(tlvs, t, NAV_GROUP_G0_SESSION, &g0, 1);
+        t = add_tlv(tlvs, t, NAV_GROUP_G12_LANES_V2, good, (uint8_t)sizeof good);
+        t = add_tlv(tlvs, t, NAV_GROUP_G12_LANES_V2, bad, (uint8_t)sizeof bad);
+        t = add_tlv(tlvs, t, NAV_GROUP_G2_LANES, g2, (uint8_t)sizeof g2);
+        n = state_with(msg, 61, t);
+        CHECK(nav_proto_on_write(&state, msg, n, 1000), "dup G12 broken: snapshot accepted");
+        CHECK(!state.snapshot.lanes_v2.present, "dup G12 broken: earlier G12 cleared");
+        CHECK(state.snapshot.lanes_display.count == 3 &&
+              state.snapshot.lanes_display.mask[0] == NAV_LANE_MANEUVER_MASK_RIGHT90,
+              "dup G12 broken: falls back to G2");
+    }
+
+    /* Malformed G12 is absent; G2 from the same snapshot is used instead. */
+    {
+        static const uint8_t g2[4] = { 3, 0x83, 0x01, 0x02 };
+        static const uint8_t g12_bad_len[3] = { 2, 0x01, 0x00 };          /* len 3 != 1+3*2 */
+        static const uint8_t g12_mask_bits[4] = { 1, 0x01, 0x20, 0x00 };  /* mask bit 13 */
+        static const uint8_t g12_flag_bits[4] = { 1, 0x01, 0x00, 0x10 };  /* flags bit 4 */
+        static const uint8_t g12_count9[1 + 3 * 9] = { 9 };               /* count 9, zero lanes */
+        const struct {
+            const uint8_t *value;
+            uint8_t len;
+            const char *label;
+        } bad[] = {
+            { g12_bad_len, (uint8_t)sizeof g12_bad_len, "G12 len != 1+3*count: group absent" },
+            { g12_mask_bits, (uint8_t)sizeof g12_mask_bits, "G12 mask bit 13: group absent" },
+            { g12_flag_bits, (uint8_t)sizeof g12_flag_bits, "G12 flags bit 4: group absent" },
+            { g12_count9, (uint8_t)sizeof g12_count9, "G12 count 9: group absent" },
+        };
+        uint8_t g0 = 1;
+
+        for (size_t k = 0; k < sizeof bad / sizeof bad[0]; k++) {
+            nav_proto_init(&state);
+            size_t t = 0;
+            t = add_tlv(tlvs, t, NAV_GROUP_G0_SESSION, &g0, 1);
+            t = add_tlv(tlvs, t, NAV_GROUP_G12_LANES_V2, bad[k].value, bad[k].len);
+            t = add_tlv(tlvs, t, NAV_GROUP_G2_LANES, g2, (uint8_t)sizeof g2);
+            size_t n = state_with(msg, (uint32_t)(40 + k), t);
+            CHECK(nav_proto_on_write(&state, msg, n, 1000), "bad G12: snapshot accepted");
+            CHECK(!state.snapshot.lanes_v2.present, bad[k].label);
+            CHECK(state.snapshot.lanes.present, "bad G12: G2 slot present");
+            CHECK(state.snapshot.lanes_display.count == 3 &&
+                  state.snapshot.lanes_display.mask[0] == NAV_LANE_MANEUVER_MASK_RIGHT90,
+                  "bad G12: display uses G2");
+        }
     }
 
     /* Fragment gap resets the partial buffer; a complete sequence still assembles. */

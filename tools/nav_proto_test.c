@@ -77,6 +77,17 @@ int main(void)
               "route: lane count");
         CHECK(state.snapshot.lanes.lanes[0] == 0x83 && state.snapshot.lanes.lanes[1] == 0x01 &&
               state.snapshot.lanes.lanes[2] == 0x02, "route: lane directions and recommendation");
+        CHECK(!state.snapshot.lanes_v2.present, "route: no G12 in the snapshot");
+        CHECK(state.snapshot.lanes_display.present && state.snapshot.lanes_display.count == 3,
+              "route: display panel built from G2");
+        CHECK(state.snapshot.lanes_display.mask[0] == NAV_LANE_MANEUVER_MASK_RIGHT90 &&
+              state.snapshot.lanes_display.recommended[0],
+              "route: G2 direction 3 -> bit 6 + recommended");
+        CHECK(state.snapshot.lanes_display.mask[1] == NAV_LANE_MANEUVER_MASK_STRAIGHT &&
+              state.snapshot.lanes_display.mask[2] == NAV_LANE_MANEUVER_MASK_LEFT90,
+              "route: G2 directions 1/2 -> bit 0/bit 2");
+        CHECK(state.snapshot.lanes_display.kind[0] == NAV_LANE_KIND_REGULAR,
+              "route: G2 lanes have no lane kind");
         CHECK(strcmp(state.snapshot.next_street.text, "Тверская") == 0, "route: next street UTF-8");
         CHECK(state.snapshot.next_street.length == 16, "route: next street byte length");
         CHECK(strcmp(state.snapshot.current_street.text, "Ленина") == 0, "route: current street UTF-8");
@@ -149,7 +160,8 @@ int main(void)
         CHECK(state.snapshot.maneuver.present &&
               state.snapshot.maneuver.kind == NAV_MANEUVER_KIND_REROUTING &&
               state.snapshot.maneuver.distance_m == 0, "rerouting: kind and distance");
-        CHECK(!state.snapshot.lanes.present && !state.snapshot.camera.present,
+        CHECK(!state.snapshot.lanes.present && !state.snapshot.lanes_display.present &&
+              !state.snapshot.camera.present,
               "rerouting: no lanes or camera");
         CHECK(state.snapshot.remaining.present, "rerouting: remaining preserved");
         CHECK(!state.snapshot.meta.present, "rerouting: meta absent");
@@ -183,6 +195,105 @@ int main(void)
               state.snapshot.roundabout_exit.exit_no == 2, "roundabout_exit: exit number");
         CHECK(state.groups_rx[NAV_GROUP_G11_ROUNDABOUT_EXIT] == 1,
               "roundabout_exit: G11 counted");
+    }
+
+    /* lanes_v2_compound: G12 carries a set of directions plus the recommended flag. */
+    {
+        nav_state_t state;
+        nav_proto_init(&state);
+        CHECK(feed(&state, golden("lanes_v2_compound"), 1000), "lanes_v2_compound: accepted");
+        CHECK(!state.snapshot.lanes.present, "lanes_v2_compound: G2 slot empty");
+        CHECK(state.snapshot.lanes_v2.present && state.snapshot.lanes_v2.count == 2,
+              "lanes_v2_compound: two lanes");
+        CHECK(state.snapshot.lanes_v2.mask[0] ==
+              (NAV_LANE_MANEUVER_MASK_STRAIGHT | NAV_LANE_MANEUVER_MASK_RIGHT90),
+              "lanes_v2_compound: straight + right90 in one cell");
+        CHECK(state.snapshot.lanes_v2.mask[1] == NAV_LANE_MANEUVER_MASK_STRAIGHT,
+              "lanes_v2_compound: second lane straight");
+        CHECK(state.snapshot.lanes_v2.recommended[0] && !state.snapshot.lanes_v2.recommended[1],
+              "lanes_v2_compound: recommendation per lane");
+        CHECK(state.snapshot.lanes_v2.kind[0] == NAV_LANE_KIND_REGULAR,
+              "lanes_v2_compound: regular lane kind");
+        CHECK(state.snapshot.lanes_display.count == 2 &&
+              state.snapshot.lanes_display.mask[0] == state.snapshot.lanes_v2.mask[0] &&
+              state.snapshot.lanes_display.recommended[0],
+              "lanes_v2_compound: display panel mirrors G12");
+        CHECK(state.groups_rx[NAV_GROUP_G12_LANES_V2] == 1,
+              "lanes_v2_compound: G12 counted");
+    }
+
+    /* lanes_v2_special_bus: a bus lane also leads straight (kind is orthogonal). */
+    {
+        nav_state_t state;
+        nav_proto_init(&state);
+        CHECK(feed(&state, golden("lanes_v2_special_bus"), 1000), "lanes_v2_special_bus: accepted");
+        CHECK(state.snapshot.lanes_v2.present && state.snapshot.lanes_v2.count == 3,
+              "lanes_v2_special_bus: three lanes");
+        CHECK(state.snapshot.lanes_v2.mask[0] == NAV_LANE_MANEUVER_MASK_LEFT90 &&
+              state.snapshot.lanes_v2.recommended[0], "lanes_v2_special_bus: left lane recommended");
+        CHECK(state.snapshot.lanes_v2.mask[1] == NAV_LANE_MANEUVER_MASK_STRAIGHT &&
+              state.snapshot.lanes_v2.kind[1] == NAV_LANE_KIND_BUS,
+              "lanes_v2_special_bus: bus lane going straight");
+        CHECK(state.snapshot.lanes_v2.kind[2] == NAV_LANE_KIND_BUS &&
+              !state.snapshot.lanes_v2.recommended[2],
+              "lanes_v2_special_bus: third lane bus, not recommended");
+    }
+
+    /* lanes_v2_kind5: an unknown lane kind is accepted and drawn as a regular lane. */
+    {
+        nav_state_t state;
+        nav_proto_init(&state);
+        CHECK(feed(&state, golden("lanes_v2_kind5"), 1000), "lanes_v2_kind5: accepted");
+        CHECK(state.snapshot.lanes_v2.present && state.snapshot.lanes_v2.count == 1,
+              "lanes_v2_kind5: one lane");
+        CHECK(state.snapshot.lanes_v2.kind[0] == 5, "lanes_v2_kind5: kind 5 kept as received");
+        CHECK(state.snapshot.lanes_v2.mask[0] == NAV_LANE_MANEUVER_MASK_STRAIGHT,
+              "lanes_v2_kind5: mask unaffected by the kind");
+        CHECK(state.snapshot.lanes_display.present && state.snapshot.lanes_display.count == 1,
+              "lanes_v2_kind5: lane drawn");
+    }
+
+    /* max_snapshot: the 195-byte budget vector decodes a full 8-lane G12. */
+    {
+        nav_state_t state;
+        nav_proto_init(&state);
+        const nav_golden_vector *vector = golden("max_snapshot");
+        CHECK(vector != NULL && vector->len <= NAV_PROTO_MAX_MESSAGE_BYTES,
+              "max_snapshot: at most 197 bytes");
+        CHECK(feed(&state, vector, 1000), "max_snapshot: accepted");
+        CHECK(state.snapshot.maneuver.present &&
+              state.snapshot.maneuver.kind == NAV_MANEUVER_KIND_ROUNDABOUT &&
+              state.snapshot.maneuver.distance_m == 250, "max_snapshot: maneuver");
+        CHECK(state.snapshot.roundabout_exit.present && state.snapshot.roundabout_exit.exit_no == 2,
+              "max_snapshot: roundabout exit number");
+        CHECK(state.snapshot.lanes_v2.present && state.snapshot.lanes_v2.count == NAV_PROTO_LANE_COUNT,
+              "max_snapshot: eight lanes");
+        CHECK(state.snapshot.lanes_v2.mask[0] ==
+              (NAV_LANE_MANEUVER_MASK_STRAIGHT | NAV_LANE_MANEUVER_MASK_RIGHT90) &&
+              state.snapshot.lanes_v2.recommended[0], "max_snapshot: first lane compound + recommended");
+        CHECK(state.snapshot.lanes_v2.kind[1] == NAV_LANE_KIND_BUS &&
+              state.snapshot.lanes_v2.mask[1] == NAV_LANE_MANEUVER_MASK_STRAIGHT,
+              "max_snapshot: second lane is a bus lane going straight");
+        CHECK(state.snapshot.lanes_v2.kind[7] == NAV_LANE_KIND_REGULAR &&
+              state.snapshot.lanes_v2.mask[7] == NAV_LANE_MANEUVER_MASK_STRAIGHT,
+              "max_snapshot: last lane");
+        CHECK(state.snapshot.next_street.length == 64 && state.snapshot.current_street.length == 64,
+              "max_snapshot: 64-byte streets");
+        CHECK(state.snapshot.speed_limit.kph == 60 && state.snapshot.remaining.present,
+              "max_snapshot: limit and remaining");
+        CHECK(!state.snapshot.camera.present && !state.snapshot.road_event.present &&
+              !state.snapshot.meta.present, "max_snapshot: budget-dropped groups absent");
+
+        /* G12 lives in the snapshot, so the common watchdog clears it at 15 s. */
+        nav_proto_tick(&state, 3000);
+        CHECK(!state.stale && state.snapshot.lanes_display.present,
+              "max_snapshot: lanes kept before STALE");
+        nav_proto_tick(&state, 4001);
+        CHECK(state.stale && state.snapshot.lanes_v2.present && state.snapshot.lanes_display.present,
+              "max_snapshot: lanes kept while STALE");
+        nav_proto_tick(&state, 16001);
+        CHECK(!state.snapshot.lanes_v2.present && !state.snapshot.lanes_display.present,
+              "max_snapshot: lanes cleared after 15 s");
     }
 
     /* position */
@@ -289,6 +400,27 @@ int main(void)
               "duplicate_group: last occurrence wins");
     }
 
+    /* G12 negatives: only G12 is dropped, G0 and G5 from the same message apply. */
+    {
+        static const char *const ids[] = { "lanes_v2_bad_length", "lanes_v2_count9",
+                                           "lanes_v2_reserved_bits" };
+        nav_state_t state;
+        for (size_t k = 0; k < sizeof ids / sizeof ids[0]; k++) {
+            char label[80];
+            nav_proto_init(&state);
+            snprintf(label, sizeof label, "%s: message applied", ids[k]);
+            CHECK(feed(&state, negative(ids[k]), 1000), label);
+            snprintf(label, sizeof label, "%s: G12 slot absent", ids[k]);
+            CHECK(!state.snapshot.lanes_v2.present, label);
+            snprintf(label, sizeof label, "%s: no display panel", ids[k]);
+            CHECK(!state.snapshot.lanes_display.present, label);
+            snprintf(label, sizeof label, "%s: session kept", ids[k]);
+            CHECK(state.snapshot.session.mode == NAV_MODE_ROUTE, label);
+            snprintf(label, sizeof label, "%s: speed limit kept", ids[k]);
+            CHECK(state.snapshot.speed_limit.present && state.snapshot.speed_limit.kph == 60, label);
+        }
+    }
+
     /* watchdog: STALE at 3 s, zones cleared at 15 s */
     {
         nav_state_t state;
@@ -300,6 +432,7 @@ int main(void)
         CHECK(state.snapshot.maneuver.present, "watchdog: last snapshot kept while STALE");
         nav_proto_tick(&state, 16001);
         CHECK(!state.snapshot.maneuver.present && !state.snapshot.lanes.present &&
+              !state.snapshot.lanes_display.present &&
               !state.snapshot.next_street.present && !state.snapshot.current_street.present &&
               !state.snapshot.speed_limit.present && !state.snapshot.remaining.present,
               "watchdog: G1..G8 cleared after 15 s");

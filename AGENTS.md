@@ -35,11 +35,12 @@ It only listens to the car CAN bus via a BLE sniffer/gateway or its onboard TWAI
 - Use `arduino_printf()` / `hud_log_write()` for logs; a bare `printf` can go to UART0 instead of USB CDC. Diagnostics are gated by `HUD_LOG_*` in `hud_config.h`.
 
 ## Generated files — do not hand-edit
-- `hud_images.c/.h`, `hud_nav_images.c/.h`, `hud_font_*.c`, `hud_sounds.c/.h`.
+- `hud_images.c/.h`, `hud_nav_images.c/.h`, `hud_lane_images.c/.h`, `hud_font_*.c`, `hud_sounds.c/.h`.
 - `nav_proto_generated.h` and `tools/nav_proto_vectors.h` are generated from `../protocol/`; run `python3 ../protocol/tools/gen.py` from the repo root.
 - Run generators from the repo root; they write directly into `waveshare_hud_mockup/`:
   - `python3 tools/gen_hud_images.py` (Pillow)
   - `python3 tools/gen_nav_images.py` (Pillow)
+  - `python3 tools/gen_lane_images.py` (Pillow) — знаки полос и пиктограммы типа полосы
   - `python3 tools/fonts/make_fonts.py` (fontTools + `lv_font_conv`)
   - `python3 tools/make_sounds.py` (ffmpeg)
 - The font script inserts `#define LV_LVGL_H_INCLUDE_SIMPLE`; add it yourself if running `lv_font_conv` manually.
@@ -101,7 +102,7 @@ It only listens to the car CAN bus via a BLE sniffer/gateway or its onboard TWAI
   `gcc -O2 -std=c11 -Wall -Wextra -Werror -o /tmp/nav_bridge_test tools/nav_bridge_test.c waveshare_hud_mockup/nav_bridge.c waveshare_hud_mockup/nav_proto.c -Iwaveshare_hud_mockup -lm && /tmp/nav_bridge_test`
 - Inspect changing CAN bits:
   `python3 tools/can_bitdiff.py can_log_0001.txt.lzma 0x397 0x31E --ignore 0-11`
-- `hud_diag_t` (NVS `hudd`, `HUD_DIAG_VER 3`) also stores phone-channel counters (`nav_snapshots`, `nav_positions`, `nav_crc`, `nav_unknown`, `nav_bad_len`, per-group `nav_groups[12]`) and the camera source; the OTA diagnostics page shows them.
+- `hud_diag_t` (NVS `hudd`, `HUD_DIAG_VER 5`) also stores phone-channel counters (`nav_snapshots`, `nav_positions`, `nav_crc`, `nav_unknown`, `nav_bad_len`, per-group `nav_groups[14]` — 13 групп G0..G12, слот 0 не используется) and the camera source; the OTA diagnostics page shows them.
 
 ## Conventions
 - Code comments, log strings, and much documentation are Russian. `README.md` and `README_ru.md` are parallel; update both when behavior/docs change.

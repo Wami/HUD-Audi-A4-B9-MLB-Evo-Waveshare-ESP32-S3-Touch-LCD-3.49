@@ -13,6 +13,7 @@
 #include <stdint.h>
 
 #include "hud_data.h"
+#include "nav_proto.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -34,6 +35,12 @@ bool nav_bridge_camera(float *distance_m);
    60 km/h -> 150 m, 90 km/h -> 300 m (linear between), clamped outside the
    window. Speed 0 (no data) uses the low band. */
 uint32_t nav_anim_threshold_m(uint16_t speed_kmh);
+
+/* Lane panel for the renderer. Copies the snapshot's display lanes (G12 when
+   fresh and valid, otherwise G2 already converted by the decoder) into *out and
+   returns true while they are fresh and carry at least one lane. The bridge does
+   not convert directions itself: nav_proto.c owns that table. */
+bool nav_bridge_lanes(nav_lanes_v2_t *out, uint32_t now_ms);
 
 #ifdef __cplusplus
 }

@@ -137,16 +137,77 @@ static group_result_t parse_g2(nav_snapshot_t *out, const uint8_t *v, uint8_t le
     uint8_t count = v[0];
     if (count == 0 || count > NAV_PROTO_LANE_COUNT || len != 1u + count) return GROUP_ABSENT;
     for (uint8_t i = 0; i < count; i++) {
-        uint8_t lane = v[1 + i];
-        uint8_t direction = lane & 0x0F;
-        if ((lane & 0x70) != 0) return GROUP_ABSENT;
-        if (direction < NAV_LANE_DIRECTION_STRAIGHT || direction > NAV_LANE_DIRECTION_U_TURN_LEFT)
-            return GROUP_ABSENT;
+        /* bits 4..6 are reserved; the direction nibble itself may be 0 or 6..15
+           and then becomes mask 0 without dropping the lane (spec 5.3, 6.5). */
+        if ((v[1 + i] & 0x70u) != 0) return GROUP_ABSENT;
     }
     out->lanes.present = true;
     out->lanes.count = count;
     memcpy(out->lanes.lanes, v + 1, count);
     return GROUP_OK;
+}
+
+/* spec 5.3 / 6.7: G2 direction -> one lane_maneuver_mask bit. Direction 0 and
+   6..15 give mask 0, so the cell stays in place. */
+static uint16_t lane_direction_mask(uint8_t direction)
+{
+    switch (direction) {
+    case NAV_LANE_DIRECTION_STRAIGHT: return NAV_LANE_MANEUVER_MASK_STRAIGHT;
+    case NAV_LANE_DIRECTION_LEFT: return NAV_LANE_MANEUVER_MASK_LEFT90;
+    case NAV_LANE_DIRECTION_RIGHT: return NAV_LANE_MANEUVER_MASK_RIGHT90;
+    case NAV_LANE_DIRECTION_SLIGHT_RIGHT: return NAV_LANE_MANEUVER_MASK_RIGHT45;
+    case NAV_LANE_DIRECTION_U_TURN_LEFT: return NAV_LANE_MANEUVER_MASK_LEFT180;
+    default: return 0;
+    }
+}
+
+static group_result_t parse_g12(nav_lanes_v2_t *out, const uint8_t *v, uint8_t len)
+{
+    /* spec 5.12 / 13: a malformed G12 is absent, not an error — the rest of the
+       snapshot still applies. Each occurrence replaces the previous one, so a
+       broken duplicate must also clear what an earlier valid G12 left here. */
+    memset(out, 0, sizeof *out);
+    if (len == 0) return GROUP_ABSENT;
+    uint8_t count = v[0];
+    if (count < 1 || count > NAV_PROTO_LANE_COUNT) return GROUP_ABSENT;
+    if (len != (uint8_t)(1u + 3u * count)) return GROUP_ABSENT;
+    for (uint8_t i = 0; i < count; i++) {
+        const uint8_t *lane = v + 1u + 3u * i;
+        if ((rd_u16(lane) & 0xE000u) != 0) return GROUP_ABSENT;   /* mask bits 13..15 */
+        if ((lane[2] & 0x70u) != 0) return GROUP_ABSENT;          /* flags bits 4..6 */
+    }
+    out->present = true;
+    out->count = count;
+    for (uint8_t i = 0; i < count; i++) {
+        const uint8_t *lane = v + 1u + 3u * i;
+        out->mask[i] = rd_u16(lane);
+        out->kind[i] = (uint8_t)(lane[2] & 0x0Fu);
+        out->recommended[i] = (lane[2] & NAV_LANE_V2_FLAGS_RECOMMENDED) != 0;
+    }
+    return GROUP_OK;
+}
+
+/* spec 5.3 / 7.1 rule 13: G12 wins over G2 inside one snapshot, whichever TLV
+   comes first. Without G12 the G2 bytes are converted to the mask form. */
+static void lanes_merge(nav_snapshot_t *parsed)
+{
+    if (parsed->lanes_v2.present) {
+        parsed->lanes_display = parsed->lanes_v2;
+        return;
+    }
+    if (!parsed->lanes.present) return;
+
+    nav_lanes_v2_t merged;
+    memset(&merged, 0, sizeof merged);
+    merged.present = true;
+    merged.count = parsed->lanes.count;
+    for (uint8_t i = 0; i < merged.count; i++) {
+        uint8_t lane = parsed->lanes.lanes[i];
+        merged.mask[i] = lane_direction_mask((uint8_t)(lane & 0x0Fu));
+        merged.kind[i] = NAV_LANE_KIND_REGULAR;
+        merged.recommended[i] = (lane & 0x80u) != 0;
+    }
+    parsed->lanes_display = merged;
 }
 
 static group_result_t parse_text(nav_text_t *out, const uint8_t *v, uint8_t len)
@@ -268,6 +329,7 @@ static bool parse_state(nav_state_t *state, const uint8_t *msg, size_t len, uint
         case NAV_GROUP_G9_POSITION: result = GROUP_BAD_VALUE; break; /* forbidden in type 1 */
         case NAV_GROUP_G10_META: result = parse_g10(&parsed, v, glen); break;
         case NAV_GROUP_G11_ROUNDABOUT_EXIT: result = parse_g11(&parsed, v, glen); break;
+        case NAV_GROUP_G12_LANES_V2: result = parse_g12(&parsed.lanes_v2, v, glen); break;
         default: result = GROUP_UNKNOWN; break;
         }
         count_group(state, group, result);
@@ -275,6 +337,8 @@ static bool parse_state(nav_state_t *state, const uint8_t *msg, size_t len, uint
     }
     if (i != end) { state->bad_lengths++; return false; }
     if (!has_session) { state->bad_snapshots++; return false; }
+
+    lanes_merge(&parsed);
 
     state->snapshot = parsed;
     state->state_sequence = rd_u32(msg + 2);
@@ -431,6 +495,8 @@ void nav_proto_tick(nav_state_t *state, uint32_t now_ms)
             state->snapshot.maneuver.present = false;
             state->snapshot.roundabout_exit.present = false;
             state->snapshot.lanes.present = false;
+            state->snapshot.lanes_v2.present = false;
+            state->snapshot.lanes_display.present = false;
             state->snapshot.next_street.present = false;
             state->snapshot.current_street.present = false;
             state->snapshot.speed_limit.present = false;

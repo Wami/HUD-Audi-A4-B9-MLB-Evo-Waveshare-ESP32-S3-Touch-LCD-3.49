@@ -29,6 +29,7 @@
 #include "vze_table.h"
 #include "hud_images.h"
 #include "hud_nav_images.h"
+#include "hud_lane_images.h"
 #include "hud_sound.h"
 #include "hud_light.h"
 #include "hud_ota.h"
@@ -110,7 +111,7 @@ extern "C" {
 #define ROUTE_Y      129   /* вторая строка: 129+22 = 151, низ 151+21 = 172 */
 #define ROUTE_LH      22   /* межстрочный интервал (hud_font_fuel) */
 #define ROUTE_W      120   /* ширина блока маршрута */
-#define ROUTE_X      (SPEED_TXT_X + SPEED_TXT_W - ROUTE_W + 40)   /* правый край = 478, перекрытие допустимо */
+#define ROUTE_X      (SPEED_TXT_X + SPEED_TXT_W)   /* левый край = 438, у правого края цифр скорости */
 /* Знак ограничения скорости: заезжает на блок скорости на 15 px,
    по вертикали — по центру цифр скорости (центр 70). */
 #define SIGN_OVERLAP  15
@@ -132,6 +133,29 @@ extern "C" {
 #define C_NAV_ROAD   0xffffff   /* слой дороги: серая заливка + белая кайма заложены в маске яркостью */
 #define C_NAV_NEXT   0xa8a8a8
 #define C_NAV_EXIT   0xffffff   /* номер съезда в центре кольца */
+
+/* Панель полос навигации (G12/G2): под цифрами скорости. Правый край
+   исключающий: 210 + 228 = 438 — ровно там, где начинается маршрут
+   (route_lbl / route_time_lbl), поэтому панель его не задевает.
+   Высота — от нижнего края экрана вверх до обводки цифр скорости (низ 115). */
+#define LANES_X        210
+#define LANES_Y        120
+#define LANES_W        228      /* 210..437 */
+#define LANES_H        52       /* 120..172 */
+#define LANES_MAX_CELL 8        /* больше 8 полос протокол не присылает */
+#define LANES_GAP      3        /* просвет между знаками соседних полос */
+/* Знаки — высокие маски из tools/gen_lane_images.py: низ по нижнему краю экрана,
+   верх — почти до верха панели. Ширина набора выбирается по числу полос. */
+#define LANES_ARROW_Y  (LANES_H - LANE_ARROW_IMG_H)      /* 4 — верх знака */
+#define LANES_KIND_Y   (LANES_H - LANE_KIND_IMG_H)       /* 38 — пиктограмма вплотную к низу,
+                                                            иначе под ней виден хвост стрелки */
+#define LANES_TWO_DY   10       /* вторая стрелка составной полосы — ниже на 10 px,
+                                   иначе две маски сливаются и не читаются */
+#define C_LANES_BG     0x0d1117
+#define C_LANES_ACCENT C_NAV_ARROW   /* рекомендованная полоса — акцент навигации */
+#define C_LANES_DIM    0x9a9a9a      /* остальные полосы — приглушённый серый */
+#define C_LANES_KIND   0x8a8a8a
+
 #define TOP_BAR_W    8           /* HUD_NAV_BAR_TOP: вертикальная полоска у правого края */
 #define TOP_BAR_H    140
 #if HUD_NAV_BAR_TOP
@@ -450,6 +474,204 @@ static bool cams_update(uint32_t now, const HudData *d, uint16_t *lim_for_speed)
     return true;
 }
 #endif
+
+/* ---------- панель полос навигации (G12 / G2) ----------
+   Данные — nav_bridge_lanes(): декодер уже выбрал G12 над G2 и пересчитал G2
+   в маску. Знаки и пиктограммы — растровые маски из tools/gen_lane_images.py
+   (LV_IMG_CF_ALPHA_4BIT), цвет задаётся перекраской. Пропорции повторяют схему
+   protocol/tools/lane_glyphs.py: у поворота «из противоположного ряда» хвост
+   начинается со смещением в другую сторону, поэтому leftfromright / rightfromleft
+   не равны left90 / right90. */
+#if HUD_LANES_PANEL
+
+static lv_obj_t *lanes_panel;
+static nav_lanes_v2_t lane_now;      /* состав, который рисуем */
+static bool lane_have;               /* есть что рисовать */
+static uint32_t lane_sig;            /* состав последней отрисовки — не перерисовывать зря */
+
+/* Панель — один объект LVGL: знаки и пиктограммы рисуются в обработчике
+   DRAW_POST. Отдельные объекты на каждую полосу съедали пул LVGL
+   (lv_mem_realloc: out of memory → assert в шрифте → паника), поэтому здесь
+   только lv_draw_img по готовым маскам, без дочерних объектов.
+   Знаки стоят плотной группой по центру панели: берётся самый крупный набор
+   (32 / 30 / 25 px), при котором группа ещё влезает в ширину панели. */
+static void lanes_draw_cb(lv_event_t *e)
+{
+    if (!lane_have) return;
+    lv_obj_t *obj = lv_event_get_target(e);
+    lv_draw_ctx_t *ctx = lv_event_get_draw_ctx(e);
+    lv_area_t box;
+    lv_obj_get_coords(obj, &box);
+
+    int count = lane_now.count;
+    if (count < 1) return;
+    if (count > LANES_MAX_CELL) count = LANES_MAX_CELL;
+
+    int bits[LANES_MAX_CELL][2];
+    int nbits[LANES_MAX_CELL];
+    for (int i = 0; i < count; i++) {
+        nbits[i] = 0;
+        for (int b = 0; b < 13 && nbits[i] < 2; b++)
+            if (lane_now.mask[i] & (1u << b)) bits[i][nbits[i]++] = b;
+    }
+
+    /* Самый широкий набор, при котором все знаки влезают в панель. */
+    const LaneArrowSet *set = &lane_arrow_sets[LANE_ARROW_SET_COUNT - 1];
+    int aw = set->w, total = 0;
+    for (int s = 0; s < LANE_ARROW_SET_COUNT; s++) {
+        aw = lane_arrow_sets[s].w;
+        total = count * aw + LANES_GAP * (count - 1);
+        if (total <= LANES_W || s == LANE_ARROW_SET_COUNT - 1) { set = &lane_arrow_sets[s]; break; }
+    }
+
+    int x  = box.x1 + (LANES_W - total) / 2;
+    int y0 = box.y1 + LANES_ARROW_Y;                     /* знак растёт от нижнего края */
+
+    lv_draw_img_dsc_t dsc;
+    lv_draw_img_dsc_init(&dsc);
+    dsc.recolor_opa = LV_OPA_COVER;
+
+    for (int i = 0; i < count; i++) {
+        dsc.recolor = lv_color_hex(lane_now.recommended[i] ? C_LANES_ACCENT : C_LANES_DIM);
+        /* Знаки растут от центра низа, поэтому составная полоса (2 бита) —
+           это две маски друг на друге: одна стрелка с веткой. Вторую опускаем
+           на LANES_TWO_DY, иначе при близких направлениях знаки сливаются. */
+        for (int s = 0; s < nbits[i]; s++) {
+            int dy = (s == 1) ? LANES_TWO_DY : 0;
+            lv_area_t r;
+            r.x1 = (lv_coord_t)x;
+            r.y1 = (lv_coord_t)(y0 + dy);
+            r.x2 = (lv_coord_t)(x + aw - 1);
+            r.y2 = (lv_coord_t)(y0 + dy + set->h - 1);
+            lv_draw_img(ctx, &dsc, &r, set->imgs[bits[i][s]]);
+        }
+
+        int kind = lane_now.kind[i];                     /* 1..4 — тип полосы */
+        if (kind >= 1 && kind <= 4) {
+            /* Пиктограмма лежит на стрелке: под ней тёмная подложка, чтобы знак
+               оставался читаемым поверх хвоста. */
+            int kx = x + (aw - LANE_KIND_IMG_W) / 2;
+            int ky = box.y1 + LANES_KIND_Y;
+            lv_draw_rect_dsc_t bg;
+            lv_draw_rect_dsc_init(&bg);
+            bg.bg_color = lv_color_hex(C_LANES_BG);
+            bg.bg_opa = LV_OPA_COVER;
+            bg.radius = 2;
+            lv_area_t br;
+            br.x1 = (lv_coord_t)(kx - 1);
+            br.y1 = (lv_coord_t)(ky - 1);
+            br.x2 = (lv_coord_t)(kx + LANE_KIND_IMG_W);
+            br.y2 = (lv_coord_t)(ky + LANE_KIND_IMG_H);
+            lv_draw_rect(ctx, &bg, &br);
+
+            dsc.recolor = lv_color_hex(C_LANES_KIND);
+            lv_area_t r;
+            r.x1 = (lv_coord_t)kx;
+            r.y1 = (lv_coord_t)ky;
+            r.x2 = (lv_coord_t)(kx + LANE_KIND_IMG_W - 1);
+            r.y2 = (lv_coord_t)(ky + LANE_KIND_IMG_H - 1);
+            lv_draw_img(ctx, &dsc, &r, lane_kind_imgs[kind - 1]);
+        }
+        x += aw + LANES_GAP;
+    }
+}
+
+static void lanes_build(lv_obj_t *scr)
+{
+    lanes_panel = lv_obj_create(scr);
+    lv_obj_set_size(lanes_panel, LANES_W, LANES_H);
+    lv_obj_set_pos(lanes_panel, LANES_X, LANES_Y);
+    lv_obj_set_style_radius(lanes_panel, 10, 0);
+    lv_obj_set_style_bg_color(lanes_panel, lv_color_hex(C_LANES_BG), 0);
+    lv_obj_set_style_bg_opa(lanes_panel, 210, 0);          /* полупрозрачный тёмный фон */
+    lv_obj_set_style_border_width(lanes_panel, 0, 0);      /* без обводки */
+    lv_obj_set_style_pad_all(lanes_panel, 0, 0);
+    lv_obj_clear_flag(lanes_panel, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(lanes_panel, lanes_draw_cb, LV_EVENT_DRAW_POST, NULL);
+    lv_obj_add_flag(lanes_panel, LV_OBJ_FLAG_HIDDEN);
+}
+
+/* Демонстрационные наборы полос для HUD_SRC_FAKE: без телефона панель иначе
+   всегда скрыта. Набор меняется каждые 6 с и покрывает всё, что умеет G12:
+   составные полосы, типы ОТ, неизвестный знак, разворот, перестроение и
+   перекрёстный поворот. В сборках с реальным источником кода нет. */
+#if HUD_DATA_SOURCE == HUD_SRC_FAKE
+static bool lanes_demo(nav_lanes_v2_t *out, uint32_t now)
+{
+    /* mask: 0 straight, 1 left45, 2 left90, 3 left135, 4 left180,
+       5 right45, 6 right90, 7 right135, 8 right180, 9 leftshift,
+       10 rightshift, 11 leftfromright, 12 rightfromleft */
+    static const uint16_t masks[][8] = {
+        { 0x0041u, 0x0001u, 0x0001u, 0x0001u },             /* прямо|направо + три прямо */
+        { 0x0004u, 0x0001u },                                /* налево + прямо */
+        { 0x0001u, 0x0001u, 0x0001u },                       /* две полосы ОТ */
+        { 0x000Au, 0x0001u, 0x0001u, 0x0001u, 0x0020u },      /* плавно влево/резко влево */
+        { 0x0000u },                                         /* знак не распознан */
+        { 0x0001u, 0x0001u, 0x0001u, 0x0001u, 0x0001u, 0x0001u, 0x0001u, 0x0001u },
+        { 0x0100u, 0x0040u },                                /* разворот вправо + направо */
+        { 0x0800u, 0x0001u, 0x1000u },                       /* налево из правого / направо из левого */
+    };
+    static const uint8_t kinds[][8] = {
+        { 0, 0, 0, 0 },
+        { 0, 0 },
+        { 0, 1, 1 },                                         /* автобус */
+        { 0, 0, 0, 0, 0 },
+        { 2 },                                               /* трамвай при неизвестном знаке */
+        { 0, 0, 0, 3, 0, 0, 0, 0 },                          /* вело */
+        { 0, 0 },
+        { 0, 4, 0 },                                         /* такси */
+    };
+    static const uint8_t counts[] = { 4, 2, 3, 5, 1, 8, 2, 3 };
+    static const uint8_t rec[] = { 0x01u, 0x01u, 0x01u, 0x00u, 0x00u, 0x10u, 0x01u, 0x01u };
+
+    const size_t sets = sizeof(counts) / sizeof(counts[0]);
+    size_t idx = (size_t)((now / 6000u) % sets);
+    memset(out, 0, sizeof *out);
+    out->present = true;
+    out->count = counts[idx];
+    for (uint8_t i = 0; i < out->count; i++) {
+        out->mask[i] = masks[idx][i];
+        out->kind[i] = kinds[idx][i];
+        out->recommended[i] = (rec[idx] >> i) & 1u;
+    }
+    return true;
+}
+#endif
+
+/* Панель — последней в тике отрисовки: пока она видима, cm_dist и квадраты бара
+   ускорения скрыты. Когда полосы пропали, этот же тик их уже показал выше, и
+   здесь мы их не трогаем — возвращаются без мерцания. */
+static void lanes_update(uint32_t now)
+{
+    nav_lanes_v2_t lanes;
+    bool show = nav_bridge_lanes(&lanes, now) && lanes.count >= 1;
+#if HUD_DATA_SOURCE == HUD_SRC_FAKE
+    if (!show) show = lanes_demo(&lanes, now);
+#endif
+    vis(lanes_panel, show);
+    if (!show) {
+        lane_have = false;
+        return;
+    }
+
+    uint32_t sig = (uint32_t)lanes.count * 2654435761u;
+    for (int i = 0; i < lanes.count && i < LANES_MAX_CELL; i++)
+        sig = sig * 33u + (uint32_t)(lanes.mask[i] & 0x1FFFu) +
+              ((uint32_t)lanes.kind[i] << 13) + ((uint32_t)lanes.recommended[i] << 17);
+    if (sig != lane_sig || !lane_have) {
+        lane_sig = sig;
+        lane_now = lanes;
+        lane_have = true;
+        lv_obj_invalidate(lanes_panel);        /* перерисовать одним объектом */
+    }
+
+#if HUD_CAMS
+    vis(cm_dist, false);                       /* дистанция камеры — в этой же полосе */
+#endif
+    for (int sd = 0; sd < 2; sd++)
+        for (int i = 0; i < ACC_SEG; i++) vis(acc_sq[sd][i], false);
+}
+#endif /* HUD_LANES_PANEL */
 
 static int tsr_text_w(lv_obj_t *l, const lv_font_t *f)
 {
@@ -1642,6 +1864,12 @@ static void hud_update_cb(lv_timer_t *t)
         set_text(route_time_lbl, buf);
     }
     vis(route_time_lbl, tv);
+
+#if HUD_LANES_PANEL
+    /* Панель полос — последней в тике: пока она видима, cm_dist и бар ускорения
+       скрыты (их видимость выставлена выше в этом же проходе). */
+    lanes_update(now);
+#endif
 }
 
 /* ============================================================================
@@ -2460,6 +2688,12 @@ void build_hud_mockup(void)
             }
     }
 
+#if HUD_LANES_PANEL
+    /* Панель полос — выше бара ускорения и дистанции камеры: в своей полосе
+       экрана (y 140..172) она главнее, см. lanes_update(). */
+    lanes_build(scr);
+#endif
+
     /* Полоска расхода — правый край экрана, 5 px */
     fuel_bar = lv_obj_create(scr);
     lv_obj_remove_style_all(fuel_bar);
@@ -2519,7 +2753,7 @@ void build_hud_mockup(void)
     }
 
     /* Маршрут — две строки под цифрами скорости: длина и остаток времени.
-       Блок прижат правым краем к правому краю цифр, текст — по левому. */
+       Текст начинается у правого края цифр скорости. */
     route_lbl = lv_label_create(scr);
     lv_label_set_text(route_lbl, "");
     lv_obj_set_style_text_font(route_lbl, &hud_font_fuel, 0);

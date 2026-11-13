@@ -392,6 +392,45 @@ int main(void)
         CHECK(d.man_dist_m == 70000, "man_dist_m: far maneuver kept raw");
     }
 
+    /* Lane panel accessor: G12 wins, G2 alone is already converted by the
+       decoder, no data and stale snapshots yield false. */
+    {
+        nav_lanes_v2_t lanes;
+
+        memset(&lanes, 0, sizeof lanes);
+        CHECK(!nav_bridge_lanes(&lanes, 1000), "lanes: no connection");
+
+        reset_state(1000);
+        feed("route_right_300m", 1000);
+        CHECK(nav_bridge_lanes(&lanes, 1000), "lanes: G2 snapshot present");
+        CHECK(lanes.count == 3, "lanes: G2 count");
+        CHECK(lanes.mask[0] == 0x0040u, "lanes: G2 direction 3 -> right90 bit 6");
+        CHECK(lanes.recommended[0], "lanes: G2 recommended flag kept");
+        CHECK(lanes.mask[1] == 0x0001u && lanes.mask[2] == 0x0004u,
+              "lanes: G2 straight and left converted in order");
+
+        reset_state(1000);
+        feed("lanes_v2_compound", 1000);
+        CHECK(nav_bridge_lanes(&lanes, 1000), "lanes: G12 snapshot present");
+        CHECK(lanes.count == 2, "lanes: G12 count");
+        CHECK(lanes.mask[0] == 0x0041u, "lanes: G12 compound mask straight|right90");
+        CHECK(lanes.recommended[0], "lanes: G12 recommended flag kept");
+        CHECK(lanes.mask[1] == 0x0001u, "lanes: G12 second lane straight");
+
+        reset_state(1000);
+        feed("lanes_v2_kind5", 1000);
+        CHECK(nav_bridge_lanes(&lanes, 1000), "lanes: unknown kind present");
+        CHECK(lanes.kind[0] == 5, "lanes: kind 5 passed through");
+
+        reset_state(1000);
+        feed("idle", 1000);
+        CHECK(!nav_bridge_lanes(&lanes, 1000), "lanes: idle has no lanes");
+
+        reset_state(1000);
+        feed("lanes_v2_compound", 1000);
+        CHECK(!nav_bridge_lanes(&lanes, 20000), "lanes: stale snapshot cleared");
+    }
+
     if (failures == 0) {
         printf("PASS: nav_bridge host test\n");
         return 0;
