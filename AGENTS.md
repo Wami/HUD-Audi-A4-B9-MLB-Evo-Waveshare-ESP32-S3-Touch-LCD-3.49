@@ -38,7 +38,11 @@ It only listens to the car CAN bus via a BLE sniffer/gateway or its onboard TWAI
 - `hud_images.c/.h`, `hud_nav_images.c/.h`, `hud_lane_images.c/.h`, `hud_font_*.c`, `hud_sounds.c/.h`.
 - `nav_proto_generated.h` and `tools/nav_proto_vectors.h` are generated from `../protocol/`; run `python3 ../protocol/tools/gen.py` from the repo root.
 - Run generators from the repo root; they write directly into `waveshare_hud_mockup/`:
-  - `python3 tools/gen_hud_images.py` (Pillow)
+  - `python3 tools/gen_hud_images.py` (Pillow) — значки и машинка; кузов/двери/капот/багажник
+    берутся из `tools/icons/{car,door_*,hood,trunk}.png`
+  - `python3 tools/cut_car_photo.py` (Pillow) — только при смене фото: режет эти иконки из
+    `tools/icons/src/*.jpg` (фото виртуальной приборки Audi), фон убирается, кузов
+    собирается зеркалом правой половины
   - `python3 tools/gen_nav_images.py` (Pillow)
   - `python3 tools/gen_lane_images.py` (Pillow) — знаки полос и пиктограммы типа полосы
   - `python3 tools/fonts/make_fonts.py` (fontTools + `lv_font_conv`)

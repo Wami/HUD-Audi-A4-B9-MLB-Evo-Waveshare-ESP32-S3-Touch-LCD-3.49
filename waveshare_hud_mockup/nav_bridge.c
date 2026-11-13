@@ -206,6 +206,18 @@ uint32_t nav_anim_threshold_m(uint16_t speed_kmh)
                (uint32_t)(HUD_ANIM_SPD_HI_KMH - HUD_ANIM_SPD_LO_KMH);
 }
 
+/* Raster lane panel (type=3 G13) for the renderer: NULL unless a complete,
+   fresh image arrived. The pixels live in nav_proto.c and are level 0..3. */
+const uint8_t *nav_bridge_lanes_bitmap(uint8_t *width, uint8_t *height, uint32_t now_ms)
+{
+    nav_state_t state;
+    if (!nav_server_copy(&state)) return NULL;
+    if (!nav_proto_state_fresh(&state, now_ms)) return NULL;
+    const nav_session_t *session = &state.snapshot.session;
+    if (session->present && session->mode == NAV_MODE_IDLE) return NULL;
+    return nav_proto_lanes_bitmap_pixels(&state, width, height);
+}
+
 /* Lane panel for the renderer: nav_proto already merged G12 over G2 into
    snapshot.lanes_display, so the bridge only applies the same session gate as
    nav_bridge_apply() and checks freshness. Idle carries no lanes; the sender

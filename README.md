@@ -604,7 +604,7 @@ body, the road under an arrow).
 
 | Script | Generates | Output |
 |---|---|---|
-| `tools/gen_hud_images.py` | turn signals, car view (colour photo body from `tools/icons/car.png`, 6 parts × underlay + red mask), ACC/LKA icon layers (own hood, lead car in 5 perspective sizes, waves, full-height lane lines without corner triangles), ACC icon, traffic jam icon (three outlined cars), LIM text (Montserrat Bold) | `hud_images.c/.h`, `tools/preview_*.png` |
+| `tools/gen_hud_images.py` | turn signals, car view (body and 6 open parts — 4 doors, hood, trunk — cut from Audi virtual-cockpit photos by `tools/cut_car_photo.py`, drawn in their original colours as true-colour RGBA), ACC/LKA icon layers (own hood, lead car in 5 perspective sizes, waves, full-height lane lines without corner triangles), ACC icon, traffic jam icon (three outlined cars), LIM text (Montserrat Bold) | `hud_images.c/.h`, `tools/preview_*.png` |
 | `tools/gen_nav_images.py` | 2 sets of 39 arrows (main 192×116 and small 38×23 for the next maneuver): 16 turns, 16 roundabouts, exits, forks, U-turns, destination | `hud_nav_images.c/.h`, `tools/preview_nav.png` |
 | `tools/gen_lane_images.py` | 13 lane signs (G12/G2) and 4 lane-kind pictograms (bus, tram, bike, taxi) as 4-bit alpha masks in the Yandex Navigator style (rounded shaft from the lane centre, smooth bend, small rounded head; filled kind pictograms); the signs in 4 widths (40/35/30/25 px) at a constant height of 48 px, growing from the bottom edge of the screen. A compound lane is two signs drawn over each other — one arrow with a branch; the lane-kind pictogram lies on top of the arrow over a darkened patch | `hud_lane_images.c/.h`, `tools/preview_lanes.png` |
 
@@ -617,11 +617,16 @@ python tools/gen_lane_images.py
 ```
 
 The ACC set-speed icon is built from `tools/icons/acc_set.png` (black on white, inverted);
-the lead car from `tools/icons/front_car.png` and the car-view body from `tools/icons/car.png`
-(backgrounds removed, drawn in their original colours as true-colour images). Everything else
-is drawn by the script from scratch.
+the lead car from `tools/icons/front_car.png`. The car-view body, doors, hood and trunk are
+`tools/icons/car.png`, `door_*.png`, `hood.png`, `trunk.png` — cuts from three photos of the
+Audi virtual cockpit (`tools/icons/src/`), made by `tools/cut_car_photo.py`; the body is
+rebuilt by mirroring its clean right half, because at least one left door is open in every
+source frame. Unless the photos change, run the cutter only when you need to re-cut the
+assets — the resulting PNGs are committed. Backgrounds are removed; everything is drawn in
+its original colours as true-colour images. Everything else is drawn by the scripts from
+scratch.
 
-Graphics flash usage: ~94 KB icons and car view + ~200 KB arrows.
+Graphics flash usage: ~107 KB icons and car view + ~200 KB arrows.
 
 ### Animated navigation arrows (optional, `arrows.bin`)
 
@@ -869,8 +874,9 @@ If you do not agree with these terms, do not build or use the Project.
 - Fonts are Montserrat and Roboto Condensed (both SIL OFL 1.1); licences in `tools/fonts/OFL.txt` and `tools/fonts/OFL_RobotoCondensed.txt`. No Audi
   fonts are used.
 - The ACC set-speed icon (`tools/icons/acc_set.png`), the lead-car photo
-  (`tools/icons/front_car.png`) and the car-view photo (`tools/icons/car.png`) come from
-  third-party sources. Check their status before publishing, or replace them with your own.
+  (`tools/icons/front_car.png`) and the car-view cuts (`tools/icons/car.png`, `door_*.png`,
+  `hood.png`, `trunk.png`, generated from `tools/icons/src/`) come from third-party sources.
+  Check their status before publishing, or replace them with your own.
   All other graphics are drawn by the project scripts.
 
 ---

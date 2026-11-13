@@ -31,6 +31,7 @@
 #define NAV_GROUP_G10_META 0x0Bu
 #define NAV_GROUP_G11_ROUNDABOUT_EXIT 0x0Cu
 #define NAV_GROUP_G12_LANES_V2 0x0Du
+#define NAV_GROUP_G13_LANES_BITMAP 0x0Eu
 
 enum nav_mode {
     NAV_MODE_IDLE = 0,
@@ -79,6 +80,13 @@ enum nav_lane_kind {
     NAV_LANE_KIND_TAXI = 4,
 };
 
+enum nav_lane_bitmap_level {
+    NAV_LANE_BITMAP_LEVEL_TRANSPARENT = 0,
+    NAV_LANE_BITMAP_LEVEL_DIM = 1,
+    NAV_LANE_BITMAP_LEVEL_NORMAL = 2,
+    NAV_LANE_BITMAP_LEVEL_BRIGHT = 3,
+};
+
 enum nav_g10_source {
     NAV_G10_SOURCE_NOTIFICATION = 0,
     NAV_G10_SOURCE_SCREEN = 1,
@@ -86,6 +94,7 @@ enum nav_g10_source {
 
 /* single-bit masks: bit index n -> 1u << n */
 #define NAV_LANE_V2_FLAGS_RECOMMENDED (1u << 7)
+#define NAV_LANE_BITMAP_FLAGS_HEADER (1u << 2)
 #define NAV_LANE_MANEUVER_MASK_STRAIGHT (1u << 0)
 #define NAV_LANE_MANEUVER_MASK_LEFT45 (1u << 1)
 #define NAV_LANE_MANEUVER_MASK_LEFT90 (1u << 2)

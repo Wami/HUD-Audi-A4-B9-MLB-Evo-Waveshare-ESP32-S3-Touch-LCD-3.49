@@ -12,9 +12,7 @@ LV_IMG_DECLARE(img_car_fr_under);
 LV_IMG_DECLARE(img_car_rl_under);
 LV_IMG_DECLARE(img_car_rr_under);
 LV_IMG_DECLARE(img_car_hood_under);
-LV_IMG_DECLARE(img_car_hood);
 LV_IMG_DECLARE(img_car_trunk_under);
-LV_IMG_DECLARE(img_car_trunk);
 LV_IMG_DECLARE(img_assist_own);
 LV_IMG_DECLARE(img_assist_arcs);
 LV_IMG_DECLARE(img_assist_line_l);
@@ -32,35 +30,37 @@ LV_IMG_DECLARE(img_car_fl);
 LV_IMG_DECLARE(img_car_fr);
 LV_IMG_DECLARE(img_car_rl);
 LV_IMG_DECLARE(img_car_rr);
+LV_IMG_DECLARE(img_car_hood);
+LV_IMG_DECLARE(img_car_trunk);
 LV_IMG_DECLARE(img_assist_front_0);
 
 /* Смещения: CAR_* внутри 192x140; ASSIST_* (own/front/arcs) внутри 96x65, ASSIST_LINE_* внутри 96x125 */
-#define CAR_BODY_X 50
-#define CAR_BODY_Y 0
-#define CAR_FL_UNDER_X 54
-#define CAR_FL_UNDER_Y 43
-#define CAR_FL_X 21
-#define CAR_FL_Y 28
-#define CAR_FR_UNDER_X 131
-#define CAR_FR_UNDER_Y 43
-#define CAR_FR_X 131
-#define CAR_FR_Y 28
-#define CAR_RL_UNDER_X 52
-#define CAR_RL_UNDER_Y 73
-#define CAR_RL_X 24
-#define CAR_RL_Y 58
-#define CAR_RR_UNDER_X 133
-#define CAR_RR_UNDER_Y 73
-#define CAR_RR_X 130
-#define CAR_RR_Y 58
-#define CAR_HOOD_UNDER_X 50
+#define CAR_BODY_X 56
+#define CAR_BODY_Y 4
+#define CAR_FL_UNDER_X 60
+#define CAR_FL_UNDER_Y 23
+#define CAR_FL_X 18
+#define CAR_FL_Y 21
+#define CAR_FR_UNDER_X 128
+#define CAR_FR_UNDER_Y 23
+#define CAR_FR_X 128
+#define CAR_FR_Y 21
+#define CAR_RL_UNDER_X 59
+#define CAR_RL_UNDER_Y 51
+#define CAR_RL_X 16
+#define CAR_RL_Y 49
+#define CAR_RR_UNDER_X 129
+#define CAR_RR_UNDER_Y 51
+#define CAR_RR_X 129
+#define CAR_RR_Y 49
+#define CAR_HOOD_UNDER_X 63
 #define CAR_HOOD_UNDER_Y 0
-#define CAR_HOOD_X 50
+#define CAR_HOOD_X 64
 #define CAR_HOOD_Y 0
-#define CAR_TRUNK_UNDER_X 50
-#define CAR_TRUNK_UNDER_Y 111
-#define CAR_TRUNK_X 50
-#define CAR_TRUNK_Y 111
+#define CAR_TRUNK_UNDER_X 56
+#define CAR_TRUNK_UNDER_Y 91
+#define CAR_TRUNK_X 57
+#define CAR_TRUNK_Y 92
 #define ASSIST_OWN_X 17
 #define ASSIST_OWN_Y 49
 #define ASSIST_ARCS_X 31

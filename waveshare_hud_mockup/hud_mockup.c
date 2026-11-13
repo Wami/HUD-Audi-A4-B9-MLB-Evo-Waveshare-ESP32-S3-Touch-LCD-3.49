@@ -488,6 +488,59 @@ static lv_obj_t *lanes_panel;
 static nav_lanes_v2_t lane_now;      /* состав, который рисуем */
 static bool lane_have;               /* есть что рисовать */
 static uint32_t lane_sig;            /* состав последней отрисовки — не перерисовывать зря */
+/* Растровая панель (type=3 G13): буфер принадлежит nav_proto.c и живёт до
+   следующей картинки, поэтому здесь храним только указатель и размеры. */
+static const uint8_t *lane_raster;
+static uint8_t lane_raster_w, lane_raster_h;
+static uint32_t lane_raster_sig;
+
+/* Уровни 0..3 из G13: 0 — фон, 1 — приглушённая полоса, 2 — обычная,
+   3 — рекомендованная. Рисуем серым по тёмному фону, как просили. */
+static lv_color_t lane_level_color(uint8_t level)
+{
+    switch (level) {
+    case 1: return lv_color_hex(0x4A4A4A);
+    case 2: return lv_color_hex(0x9E9E9E);
+    default: return lv_color_hex(0xFFFFFF);
+    }
+}
+
+/* Растр рисуется 1:1 и центрируется в панели: телефон присылает картинку с
+   сохранением пропорций (высота ≤ 32), растягивать её нельзя — стрелки
+   потеряют форму. */
+static void lanes_draw_raster(lv_draw_ctx_t *ctx, const lv_area_t *box)
+{
+    if (lane_raster == NULL || lane_raster_w == 0 || lane_raster_h == 0) return;
+    int ox = box->x1 + (LANES_W - lane_raster_w) / 2;
+    int oy = box->y1 + (LANES_H - lane_raster_h) / 2;
+    if (ox < box->x1) ox = box->x1;
+    if (oy < box->y1) oy = box->y1;
+
+    lv_draw_rect_dsc_t dsc;
+    lv_draw_rect_dsc_init(&dsc);
+    dsc.bg_opa = LV_OPA_COVER;
+    dsc.radius = 0;
+
+    for (int y = 0; y < lane_raster_h; y++) {
+        const uint8_t *row = lane_raster + (size_t)y * lane_raster_w;
+        int x = 0;
+        while (x < lane_raster_w) {
+            uint8_t level = row[x];
+            int run = 1;
+            while (x + run < lane_raster_w && row[x + run] == level) run++;
+            if (level != 0) {
+                lv_area_t r;
+                r.x1 = (lv_coord_t)(ox + x);
+                r.y1 = (lv_coord_t)(oy + y);
+                r.x2 = (lv_coord_t)(ox + x + run - 1);
+                r.y2 = (lv_coord_t)(oy + y);
+                dsc.bg_color = lane_level_color(level);
+                lv_draw_rect(ctx, &dsc, &r);
+            }
+            x += run;
+        }
+    }
+}
 
 /* Панель — один объект LVGL: знаки и пиктограммы рисуются в обработчике
    DRAW_POST. Отдельные объекты на каждую полосу съедали пул LVGL
@@ -497,11 +550,13 @@ static uint32_t lane_sig;            /* состав последней отри
    (32 / 30 / 25 px), при котором группа ещё влезает в ширину панели. */
 static void lanes_draw_cb(lv_event_t *e)
 {
-    if (!lane_have) return;
     lv_obj_t *obj = lv_event_get_target(e);
     lv_draw_ctx_t *ctx = lv_event_get_draw_ctx(e);
     lv_area_t box;
     lv_obj_get_coords(obj, &box);
+
+    if (lane_raster != NULL) { lanes_draw_raster(ctx, &box); return; }
+    if (!lane_have) return;
 
     int count = lane_now.count;
     if (count < 1) return;
@@ -644,6 +699,26 @@ static bool lanes_demo(nav_lanes_v2_t *out, uint32_t now)
 static void lanes_update(uint32_t now)
 {
     nav_lanes_v2_t lanes;
+    const uint8_t *raster = nav_bridge_lanes_bitmap(&lane_raster_w, &lane_raster_h, now);
+    if (raster != NULL) {
+        /* Растр приоритетнее структурной панели: он приходит с экрана и
+           повторяет Навигатор один в один, включая типы полос. */
+        uint32_t sig = (uint32_t)lane_raster_w * 131u + (uint32_t)lane_raster_h * 7u;
+        for (int i = 0; i < 16; i++) sig = sig * 33u + raster[i * 97u % (lane_raster_w * lane_raster_h)];
+        lane_raster = raster;
+        vis(lanes_panel, true);
+        if (sig != lane_raster_sig) {
+            lane_raster_sig = sig;
+            lv_obj_invalidate(lanes_panel);
+        }
+#if HUD_CAMS
+        vis(cm_dist, false);
+#endif
+        for (int sd = 0; sd < 2; sd++)
+            for (int i = 0; i < ACC_SEG; i++) vis(acc_sq[sd][i], false);
+        return;
+    }
+    lane_raster = NULL;
     bool show = nav_bridge_lanes(&lanes, now) && lanes.count >= 1;
 #if HUD_DATA_SOURCE == HUD_SRC_FAKE
     if (!show) show = lanes_demo(&lanes, now);
@@ -2658,9 +2733,8 @@ void build_hud_mockup(void)
         for (int i = 0; i < 6; i++) {
             car_under[i] = car_img(car_box, under[i], ux[i], uy[i], 0x000000);
             car_part[i]  = car_img(car_box, part[i],  px[i], py[i], C_CAR_OPEN);
-            /* двери (0..3) — цветное фото door_l.png, без перекраски;
-               капот и багажник (4,5) — красные маски */
-            if (i < 4) lv_obj_set_style_img_recolor_opa(car_part[i], LV_OPA_TRANSP, 0);
+            /* все элементы — цветные фото (hud_images.c), без перекраски */
+            lv_obj_set_style_img_recolor_opa(car_part[i], LV_OPA_TRANSP, 0);
             lv_obj_add_flag(car_under[i], LV_OBJ_FLAG_HIDDEN);
         }
     }
