@@ -41,6 +41,10 @@ uint32_t nav_anim_threshold_m(uint16_t speed_kmh);
    returns true while they are fresh and carry at least one lane. The bridge does
    not convert directions itself: nav_proto.c owns that table. */
 bool nav_bridge_lanes(nav_lanes_v2_t *out, uint32_t now_ms);
+/* Bit mask the panel draws for one cell. A cell with a known kind but no
+   direction is drawn as "straight": the Navigator paints the same bus/tram/bike
+   arrow without a turn, so an empty cell would be a regression on the HUD. */
+uint16_t nav_bridge_lane_mask(uint16_t mask, uint8_t kind);
 
 /* The maneuver after the current one (G14). False means "no next maneuver", so
    the renderer must hide the arrow it drew earlier. */

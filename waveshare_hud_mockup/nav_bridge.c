@@ -230,6 +230,14 @@ uint32_t nav_anim_threshold_m(uint16_t speed_kmh)
    snapshot.lanes_display, so the bridge only applies the same session gate as
    nav_bridge_apply() and checks freshness. Idle carries no lanes; the sender
    must not send them while rerouting (spec 7.1 rules 7-8). */
+uint16_t nav_bridge_lane_mask(uint16_t mask, uint8_t kind)
+{
+    if (mask != 0) return mask;
+    if (kind >= NAV_LANE_KIND_BUS && kind <= NAV_LANE_KIND_TAXI)
+        return NAV_LANE_MANEUVER_MASK_STRAIGHT;
+    return 0;
+}
+
 bool nav_bridge_lanes(nav_lanes_v2_t *out, uint32_t now_ms)
 {
     nav_state_t state;

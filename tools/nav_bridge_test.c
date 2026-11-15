@@ -463,6 +463,20 @@ int main(void)
         CHECK(!nav_bridge_eta_minutes(&eta, 1000), "g16: idle has no arrival time");
     }
 
+    /* A cell with a known kind but no direction is drawn as "straight": the
+       Navigator paints the same bus/tram/bike arrow without a turn. */
+    {
+        CHECK(nav_bridge_lane_mask(0, NAV_LANE_KIND_BUS) == NAV_LANE_MANEUVER_MASK_STRAIGHT,
+              "lane mask: a bus lane without a direction is drawn straight");
+        CHECK(nav_bridge_lane_mask(0, NAV_LANE_KIND_TRAM) == NAV_LANE_MANEUVER_MASK_STRAIGHT,
+              "lane mask: a tram lane without a direction is drawn straight");
+        CHECK(nav_bridge_lane_mask(0, NAV_LANE_KIND_REGULAR) == 0,
+              "lane mask: no direction and no kind stays empty");
+        CHECK(nav_bridge_lane_mask(NAV_LANE_MANEUVER_MASK_LEFT90, NAV_LANE_KIND_BUS) ==
+              NAV_LANE_MANEUVER_MASK_LEFT90,
+              "lane mask: a known direction wins over the kind fallback");
+    }
+
     if (failures == 0) {
         printf("PASS: nav_bridge host test\n");
         return 0;

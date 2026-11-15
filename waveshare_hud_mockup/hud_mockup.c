@@ -521,9 +521,13 @@ static void lanes_draw_cb(lv_event_t *e){
     int bits[LANES_MAX_CELL][2];
     int nbits[LANES_MAX_CELL];
     for (int i = 0; i < count; i++) {
+        /* Полоса с известным типом, но без направления: Навигатор рисует её
+           стрелкой прямо, поэтому и HUD показывает «прямо», а не пустую ячейку
+           с одной пиктограммой. */
+        uint16_t mask = nav_bridge_lane_mask(lane_now.mask[i], lane_now.kind[i]);
         nbits[i] = 0;
         for (int b = 0; b < 13 && nbits[i] < 2; b++)
-            if (lane_now.mask[i] & (1u << b)) bits[i][nbits[i]++] = b;
+            if (mask & (1u << b)) bits[i][nbits[i]++] = b;
     }
 
     /* Самый широкий набор, при котором все знаки влезают в панель. */
@@ -1795,7 +1799,7 @@ static void hud_update_cb(lv_timer_t *t)
         bool calc = (d.man_main == 0x09 || d.man_main == 0x0A);
         vis(arrow_img, ni != NULL && !anim_on);
         vis(arrow_road, ni != NULL && ni->road != NULL && !anim_on);
-        bool show_exit = ni != NULL && !anim_on && (d.valid & V_RABOUT_EXIT) &&
+        bool show_exit = ni != NULL && (d.valid & V_RABOUT_EXIT) &&
                          d.roundabout_exit >= 1 && (d.man_main == 0x15 || d.man_main == 0x16);
         if (show_exit) {
             char nb[4];
@@ -1803,6 +1807,7 @@ static void hud_update_cb(lv_timer_t *t)
             set_text(exit_lbl, nb);
         }
         vis(exit_lbl, show_exit);                        /* цифра в центре кольца */
+        if (show_exit) lv_obj_move_foreground(exit_lbl); /* поверх кадра анимации кольца */
         vis(arrow_lbl, ni == NULL && calc);             /* расчёт маршрута; 0x00/0x01 — пусто */
 
 #if HUD_LOG_BAP
