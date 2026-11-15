@@ -115,6 +115,16 @@ public:
                            position.valid, position.lat, position.lon,
                            snapshot.lanes_display.present, (unsigned)snapshot.lanes_display.count,
                            snapshot.lanes_v2.present ? " v2" : (snapshot.lanes.present ? " g2" : ""));
+            if (snapshot.lanes_display.present) {
+                /* G17: how many cells carry a dimmed arrow and their masks, so the
+                   emphasis can be checked over serial without looking at the panel. */
+                unsigned dimmed = 0;
+                for (unsigned i = 0; i < snapshot.lanes_display.count; i++)
+                    if (snapshot.lanes_display.dim_mask[i] != 0) dimmed++;
+                arduino_printf("[nav] G17=%u/%u dim0=0x%03X\n", dimmed,
+                               (unsigned)snapshot.lanes_display.count,
+                               (unsigned)snapshot.lanes_display.dim_mask[0]);
+            }
             if (snapshot.next_maneuver.present)
                 arduino_printf("[nav] G14=%u/%lu\n",
                                (unsigned)snapshot.next_maneuver.kind,
