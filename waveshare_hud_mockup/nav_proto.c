@@ -209,6 +209,22 @@ static group_result_t parse_g15(nav_lanes_v2_t *out, const uint8_t *v, uint8_t l
     return parse_g12(out, v, len);
 }
 
+/* spec 5.17: G17 carries one dim_mask per lane of the G12 set in the same
+   snapshot. Only the count and the masks matter here; the pairing rules are
+   applied once the whole snapshot is parsed, because G17 may come first. */
+static group_result_t parse_g17(nav_lanes_v2_t *out, const uint8_t *v, uint8_t len)
+{
+    memset(out, 0, sizeof *out);
+    if (len == 0) return GROUP_ABSENT;
+    uint8_t count = v[0];
+    if (count < 1 || count > NAV_PROTO_LANE_COUNT) return GROUP_ABSENT;
+    if (len != (uint8_t)(1u + 2u * count)) return GROUP_ABSENT;
+    out->present = true;
+    out->count = count;
+    for (uint8_t i = 0; i < count; i++) out->dim_mask[i] = rd_u16(v + 1u + 2u * i);
+    return GROUP_OK;
+}
+
 /* spec 5.16: G16 carries the arrival time as minutes from local midnight; 1440
    and above cannot be a clock reading, so the group is absent. */
 static group_result_t parse_g16(nav_eta_t *out, const uint8_t *v, uint8_t len)
@@ -224,8 +240,24 @@ static group_result_t parse_g16(nav_eta_t *out, const uint8_t *v, uint8_t len)
 
 /* spec 5.3 / 7.1 rule 13: G12 wins over G2 inside one snapshot, whichever TLV
    comes first. Without G12 the G2 bytes are converted to the mask form. */
+static void lanes_apply_emphasis(nav_snapshot_t *parsed)
+{
+    /* spec 5.17: G17 qualifies only next to a G12 set of the same size, and
+       every dim_mask must be a subset of the matching mask. Otherwise the whole
+       group is absent and the panel is drawn from G12 alone. */
+    if (!parsed->lanes_emphasis.present || !parsed->lanes_v2.present) return;
+    if (parsed->lanes_emphasis.count != parsed->lanes_v2.count) return;
+    for (uint8_t i = 0; i < parsed->lanes_v2.count; i++) {
+        uint16_t dim = parsed->lanes_emphasis.dim_mask[i];
+        if ((dim & (uint16_t)~parsed->lanes_v2.mask[i]) != 0) return;
+    }
+    for (uint8_t i = 0; i < parsed->lanes_v2.count; i++)
+        parsed->lanes_v2.dim_mask[i] = parsed->lanes_emphasis.dim_mask[i];
+}
+
 static void lanes_merge(nav_snapshot_t *parsed)
 {
+    lanes_apply_emphasis(parsed);
     if (parsed->lanes_v2.present) {
         parsed->lanes_display = parsed->lanes_v2;
         return;
@@ -368,6 +400,7 @@ static bool parse_state(nav_state_t *state, const uint8_t *msg, size_t len, uint
         case NAV_GROUP_G14_NEXT_MANEUVER: result = parse_g14(&parsed, v, glen); break;
         case NAV_GROUP_G15_LANES_NEXT: result = parse_g15(&parsed.lanes_next, v, glen); break;
         case NAV_GROUP_G16_ETA_LOCAL: result = parse_g16(&parsed.eta, v, glen); break;
+        case NAV_GROUP_G17_LANES_EMPHASIS: result = parse_g17(&parsed.lanes_emphasis, v, glen); break;
         default: result = GROUP_UNKNOWN; break;
         }
         count_group(state, group, result);

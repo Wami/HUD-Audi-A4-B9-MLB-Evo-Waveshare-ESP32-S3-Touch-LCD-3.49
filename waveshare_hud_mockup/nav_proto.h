@@ -23,7 +23,7 @@ extern "C" {
 #define NAV_PROTO_MAX_TEXT_BYTES 64
 #define NAV_PROTO_STREET_BYTES 65
 #define NAV_PROTO_LANE_COUNT 8
-#define NAV_PROTO_GROUP_COUNT 18
+#define NAV_PROTO_GROUP_COUNT 19
 
 typedef struct {
     bool present;
@@ -56,6 +56,9 @@ typedef struct {
     uint16_t mask[NAV_PROTO_LANE_COUNT];
     uint8_t kind[NAV_PROTO_LANE_COUNT];
     bool recommended[NAV_PROTO_LANE_COUNT];
+    /* G17: directions of the cell drawn dimmed; 0 means the whole cell is
+       highlighted, which is the plain G12 behaviour. */
+    uint16_t dim_mask[NAV_PROTO_LANE_COUNT];
 } nav_lanes_v2_t;
 
 typedef struct {
@@ -118,6 +121,7 @@ typedef struct {
     nav_roundabout_exit_t roundabout_exit;
     nav_lanes_t lanes;              /* G2 as received: one direction byte per cell */
     nav_lanes_v2_t lanes_v2;        /* G12 as received */
+    nav_lanes_v2_t lanes_emphasis;  /* G17 as received: dim masks for G12 */
     nav_lanes_v2_t lanes_next;      /* G15 as received: stored, not drawn in v1 */
     nav_lanes_v2_t lanes_display;   /* panel to draw: G12 when valid, otherwise G2 */
     nav_text_t next_street;

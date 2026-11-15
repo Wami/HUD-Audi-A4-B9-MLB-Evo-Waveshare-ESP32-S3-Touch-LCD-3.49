@@ -543,11 +543,15 @@ static void lanes_draw_cb(lv_event_t *e){
     dsc.recolor_opa = LV_OPA_COVER;
 
     for (int i = 0; i < count; i++) {
-        dsc.recolor = lv_color_hex(lane_now.recommended[i] ? C_LANES_ACCENT : C_LANES_DIM);
         /* Знаки растут от центра низа, поэтому составная полоса (2 бита) —
            это две маски друг на друге: одна стрелка с веткой. Вторую опускаем
            на LANES_TWO_DY, иначе при близких направлениях знаки сливаются. */
         for (int s = 0; s < nbits[i]; s++) {
+            /* G17: подсвечено то направление ячейки, которого нет в dim_mask.
+               Без G17 dim_mask = 0 и цвет определяется флагом recommended. */
+            bool accent = lane_now.recommended[i] &&
+                          (lane_now.dim_mask[i] & (uint16_t)(1u << bits[i][s])) == 0;
+            dsc.recolor = lv_color_hex(accent ? C_LANES_ACCENT : C_LANES_DIM);
             int dy = (s == 1) ? LANES_TWO_DY : 0;
             lv_area_t r;
             r.x1 = (lv_coord_t)x;
@@ -668,7 +672,8 @@ static void lanes_update(uint32_t now)
     uint32_t sig = (uint32_t)lanes.count * 2654435761u;
     for (int i = 0; i < lanes.count && i < LANES_MAX_CELL; i++)
         sig = sig * 33u + (uint32_t)(lanes.mask[i] & 0x1FFFu) +
-              ((uint32_t)lanes.kind[i] << 13) + ((uint32_t)lanes.recommended[i] << 17);
+              ((uint32_t)lanes.kind[i] << 13) + ((uint32_t)lanes.recommended[i] << 17) +
+              ((uint32_t)(lanes.dim_mask[i] & 0x1FFFu) << 18);
     if (sig != lane_sig || !lane_have) {
         lane_sig = sig;
         lane_now = lanes;

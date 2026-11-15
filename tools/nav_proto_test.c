@@ -222,6 +222,38 @@ int main(void)
               "lanes_v2_compound: G12 counted");
     }
 
+    /* lanes_emphasis_v2: G17 dims the second arrow of a compound cell, so one
+       cell carries a highlighted direction and a dimmed alternative. */
+    {
+        nav_state_t state;
+        nav_proto_init(&state);
+        CHECK(feed(&state, golden("lanes_emphasis_v2"), 1000), "lanes_emphasis_v2: accepted");
+        CHECK(state.snapshot.lanes_v2.present && state.snapshot.lanes_v2.count == 2,
+              "lanes_emphasis_v2: two lanes");
+        CHECK(state.snapshot.lanes_v2.dim_mask[0] == NAV_LANE_MANEUVER_MASK_RIGHT45,
+              "lanes_emphasis_v2: the right arrow of the first cell is dimmed");
+        CHECK(state.snapshot.lanes_v2.dim_mask[1] == 0,
+              "lanes_emphasis_v2: the second cell stays fully highlighted");
+        CHECK(state.snapshot.lanes_display.dim_mask[0] == NAV_LANE_MANEUVER_MASK_RIGHT45,
+              "lanes_emphasis_v2: display panel keeps the emphasis");
+        CHECK(state.groups_rx[NAV_GROUP_G17_LANES_EMPHASIS] == 1,
+              "lanes_emphasis_v2: G17 counted");
+    }
+
+    /* lanes_emphasis_not_subset: a dim_mask outside the G12 mask drops the whole
+       group, so the panel falls back to the plain G12 drawing. */
+    {
+        nav_state_t state;
+        nav_proto_init(&state);
+        CHECK(feed(&state, negative("lanes_emphasis_not_subset"), 1000),
+              "lanes_emphasis_not_subset: snapshot still accepted");
+        CHECK(state.snapshot.lanes_v2.present && state.snapshot.lanes_v2.count == 2,
+              "lanes_emphasis_not_subset: G12 still applies");
+        CHECK(state.snapshot.lanes_v2.dim_mask[0] == 0 &&
+              state.snapshot.lanes_v2.dim_mask[1] == 0,
+              "lanes_emphasis_not_subset: G17 ignored when not a subset");
+    }
+
     /* lanes_v2_special_bus: a bus lane also leads straight (kind is orthogonal). */
     {
         nav_state_t state;
