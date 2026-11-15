@@ -20,6 +20,20 @@ static volatile bool s_connected = false;
 static volatile uint16_t s_phone_conn = 0xFFFF;
 static bool s_started = false;
 static uint32_t s_log_ms = 0;
+static NimBLEServer *s_server = nullptr;
+static void nav_peer_guard_start(void);
+
+/* Centrals that never write (Samsung wearable/link services) keep occupying a
+   connection and the phone's stack then evicts our app's link to free its own
+   central slot; the app link died with "remote user terminated" right after a
+   new central appeared. Kick any central that stays silent for 5 s. */
+typedef struct {
+    bool used;
+    uint16_t handle;
+    uint32_t connected_ms;
+} nav_peer_t;
+static nav_peer_t s_peers[3];
+static volatile uint32_t s_last_write_ms;
 
 static void state_reset_locked(void)
 {
@@ -33,24 +47,35 @@ public:
     void onConnect(NimBLEServer *server, NimBLEConnInfo &info) override
     {
         uint16_t handle = info.getConnHandle();
-        if (s_phone_conn != 0xFFFF && s_phone_conn != handle) {
-            if (HUD_LOG_BLE) hud_log_write("[nav] second phone connection rejected\n");
-            server->disconnect(info);
-            return;
+        for (auto &peer : s_peers) {
+            if (peer.used) continue;
+            peer.used = true;
+            peer.handle = handle;
+            peer.connected_ms = millis();
+            break;
         }
-        s_phone_conn = handle;
-        s_connected = true;
-        if (HUD_LOG_BLE) hud_log_write("[nav] phone connected\n");
+        /* A short supervision timeout drops the link whenever the phone pauses
+           for a moment (or another central briefly grabs the peripheral), and
+           the panel then vanishes. Ask for a longer timeout. */
+        server->updateConnParams(handle, 24, 40, 0, 600);
+        if (HUD_LOG_BLE) hud_log_write("[nav] central connected\n");
     }
 
     void onDisconnect(NimBLEServer *server, NimBLEConnInfo &info, int reason) override
     {
         (void)server;
-        (void)reason;
-        if (s_phone_conn != info.getConnHandle()) return;
+        uint16_t handle = info.getConnHandle();
+        for (auto &peer : s_peers) {
+            if (peer.used && peer.handle == handle) { peer.used = false; break; }
+        }
+        if (s_phone_conn != handle) return;
         s_phone_conn = 0xFFFF;
         s_connected = false;
-        state_reset_locked();
+        arduino_printf("[nav] phone disconnected, reason=0x%02x\n", (unsigned)reason);
+        /* Keep the last state on a brief drop: the reconnect takes a few
+           seconds and blanking everything (including the raster panel) makes
+           the screen flicker. The picture is retired by its own TTL. */
+        nav_proto_on_disconnect(&s_state, millis() ? millis() : 1);
         if (HUD_LOG_BLE) hud_log_write("[nav] phone disconnected\n");
     }
 };
@@ -59,7 +84,13 @@ class NavCharCallbacks : public NimBLECharacteristicCallbacks {
 public:
     void onWrite(NimBLECharacteristic *characteristic, NimBLEConnInfo &info) override
     {
-        (void)info;
+        /* First writer owns the phone slot: other centrals never write here. */
+        if (s_phone_conn == 0xFFFF) {
+            s_phone_conn = info.getConnHandle();
+            s_connected = true;
+            if (HUD_LOG_BLE) hud_log_write("[nav] phone connected\n");
+        }
+        s_last_write_ms = millis();
         NimBLEAttValue value = characteristic->getValue();
         uint32_t now = millis();
         bool applied;
@@ -84,6 +115,10 @@ public:
                            position.valid, position.lat, position.lon,
                            snapshot.lanes_display.present, (unsigned)snapshot.lanes_display.count,
                            snapshot.lanes_v2.present ? " v2" : (snapshot.lanes.present ? " g2" : ""));
+            if (snapshot.next_maneuver.present)
+                arduino_printf("[nav] G14=%u/%lu\n",
+                               (unsigned)snapshot.next_maneuver.kind,
+                               (unsigned long)snapshot.next_maneuver.distance_m);
         }
     }
 };
@@ -121,6 +156,8 @@ void nav_server_start(void)
     }
     nav->setCallbacks(new NavCharCallbacks());
     server->start();
+    s_server = server;
+    nav_peer_guard_start();
 
     NimBLEAdvertising *advertising = NimBLEDevice::getAdvertising();
     advertising->enableScanResponse(true);      /* the 12-byte name goes into the 31-byte scan response */
@@ -131,9 +168,40 @@ void nav_server_start(void)
     if (HUD_LOG_BLE) hud_log_write("[nav] GATT server started, advertising " NAV_ADV_NAME "\n");
 }
 
+/* The BLE task wakes up here every second while the server is running. */
+static void nav_peer_guard_task(void *);
+
+static void nav_peer_guard_start(void)
+{
+    static bool started = false;
+    if (started) return;
+    started = true;
+    xTaskCreate(nav_peer_guard_task, "nav_guard", 4096, nullptr, tskIDLE_PRIORITY + 1, nullptr);
+}
+
 bool nav_server_connected(void)
 {
     return s_connected;
+}
+
+static void nav_peer_guard_task(void *)
+{
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(1000));
+        if (s_server == nullptr) continue;
+        uint32_t now = millis();
+        for (auto &peer : s_peers) {
+            if (!peer.used || peer.handle == s_phone_conn) continue;
+            /* Samsung services connect every few seconds and never write; two
+               of them plus the app overflow the three connection slots, so the
+               app fails to (re)connect. Kick silent centrals quickly. */
+            if (now - peer.connected_ms > 2000) {
+                if (HUD_LOG_BLE) hud_log_write("[nav] idle central kicked\n");
+                s_server->disconnect(peer.handle);
+                peer.used = false;
+            }
+        }
+    }
 }
 
 bool nav_server_copy(nav_state_t *out)
@@ -147,6 +215,7 @@ bool nav_server_copy(nav_state_t *out)
     nav_proto_tick(out, now);
     return s_connected;
 }
+
 
 uint32_t nav_server_snapshots(void)
 {

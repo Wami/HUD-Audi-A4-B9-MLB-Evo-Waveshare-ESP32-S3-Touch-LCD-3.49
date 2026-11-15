@@ -15,6 +15,10 @@ extern "C" {
 
 enum { DB_PENDING = 0, DB_OK, DB_NO_FATFS, DB_NO_FILE, DB_NO_MEM, DB_BAD };
 
+/* One counter per group id the phone channel knows (G0..G16), so a new additive
+   group needs no array change — only this constant. */
+#define NAV_GROUPS_MAX 18
+
 typedef struct {
     uint32_t ver;                 /* версия структуры (HUD_DIAG_VER) */
     uint32_t uptime_s;
@@ -38,11 +42,10 @@ typedef struct {
     /* телефонный канал навигации (nav_proto) */
     uint32_t nav_snapshots, nav_positions;
     uint32_t nav_crc, nav_unknown, nav_bad_len;
-    uint32_t nav_groups[14];      /* принятые группы по id (G0..G12; слот 0 не используется) */
+    uint32_t nav_groups[NAV_GROUPS_MAX];  /* принятые группы по id (G0..G16; слот 0 не используется) */
 } hud_diag_t;
 
-#define HUD_DIAG_VER 5
-
+#define HUD_DIAG_VER 6
 extern hud_diag_t g_diag;         /* счётчики текущего сеанса (пишет hud_mockup.c, hud_cams.cpp) */
 
 void hud_diag_save(void);                 /* снимок во флеш; вызывать перед перезагрузкой в режим обновления */

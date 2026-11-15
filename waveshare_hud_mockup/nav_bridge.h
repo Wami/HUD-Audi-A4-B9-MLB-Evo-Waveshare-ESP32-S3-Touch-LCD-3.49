@@ -42,9 +42,19 @@ uint32_t nav_anim_threshold_m(uint16_t speed_kmh);
    not convert directions itself: nav_proto.c owns that table. */
 bool nav_bridge_lanes(nav_lanes_v2_t *out, uint32_t now_ms);
 
-/* Raster panel from type=3 G13: level 0..3 per pixel, row-major. Returns NULL
-   when no complete fresh image is available. */
-const uint8_t *nav_bridge_lanes_bitmap(uint8_t *width, uint8_t *height, uint32_t now_ms);
+/* The maneuver after the current one (G14). False means "no next maneuver", so
+   the renderer must hide the arrow it drew earlier. */
+bool nav_bridge_next_maneuver(nav_maneuver_t *out, uint32_t now_ms);
+
+/* The lane set for the next intersection (G15). Same freshness and session gate
+   as nav_bridge_lanes(); v1 receives and stores it but does not draw a second
+   panel, so the renderer may call this without changing the display. */
+bool nav_bridge_lanes_next(nav_lanes_v2_t *out, uint32_t now_ms);
+
+/* Arrival time from G16 as minutes since local midnight (0..1439). False means
+   "no arrival time" — the HUD must not show 00:00 for a missing value. */
+bool nav_bridge_eta_minutes(uint16_t *minutes, uint32_t now_ms);
+
 
 #ifdef __cplusplus
 }

@@ -30,6 +30,7 @@ bool nav_server_copy(nav_state_t *out)
     return true;
 }
 
+
 static int failures;
 
 #define CHECK(condition, message)                                      \
@@ -429,6 +430,37 @@ int main(void)
         reset_state(1000);
         feed("lanes_v2_compound", 1000);
         CHECK(!nav_bridge_lanes(&lanes, 20000), "lanes: stale snapshot cleared");
+    }
+
+    /* G15/G16 through the bridge: stored like the drawn groups, with the same
+       frames of freshness, and never invented when the group is absent. */
+    {
+        nav_lanes_v2_t lanes;
+        nav_lanes_v2_t lanes_next;
+        uint16_t eta = 0xFFFF;
+
+        reset_state(1000);
+        feed("lanes_next_v2", 1000);
+        CHECK(nav_bridge_lanes_next(&lanes_next, 1000), "g15: next lane set present");
+        CHECK(lanes_next.count == 2 && lanes_next.present, "g15: two lanes carried through");
+        CHECK(nav_bridge_lanes(&lanes, 1000), "g15: main set still drawn");
+        CHECK(lanes.count == 2, "g15: main set is not replaced by G15");
+        CHECK(nav_bridge_eta_minutes(&eta, 1000) && eta == 545, "g16: 09:05 arrival");
+
+        reset_state(1000);
+        feed("route_right_300m", 1000);
+        CHECK(!nav_bridge_lanes_next(&lanes_next, 1000), "g15: absent without the group");
+        CHECK(!nav_bridge_eta_minutes(&eta, 1000), "g16: absent without the group");
+
+        reset_state(1000);
+        feed("lanes_next_v2", 1000);
+        CHECK(!nav_bridge_lanes_next(&lanes_next, 20000), "g15: stale snapshot cleared");
+        CHECK(!nav_bridge_eta_minutes(&eta, 20000), "g16: stale snapshot cleared");
+
+        reset_state(1000);
+        feed("idle", 1000);
+        CHECK(!nav_bridge_lanes_next(&lanes_next, 1000), "g15: idle has no next set");
+        CHECK(!nav_bridge_eta_minutes(&eta, 1000), "g16: idle has no arrival time");
     }
 
     if (failures == 0) {

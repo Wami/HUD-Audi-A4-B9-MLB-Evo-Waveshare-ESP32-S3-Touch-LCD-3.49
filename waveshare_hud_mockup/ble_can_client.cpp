@@ -13,6 +13,7 @@
 #include "hud_config.h"
 #include "hud_data.h"
 #include "hud_source.h"
+#include "ble_nav_server.h"
 
 /* код доступа BLE из secrets.h (нет файла или 0 — защита выключена, как раньше) */
 #if __has_include("secrets.h")
@@ -261,7 +262,12 @@ static void ble_task(void *)
 
         NimBLEScan *scan = NimBLEDevice::getScan();
         scan->setActiveScan(true);
-        NimBLEScanResults res = scan->getResults(3000, false);
+        /* Active scanning eats the radio schedule; a peripheral connection to
+           the phone then misses its connection intervals and drops with a
+           supervision timeout. While the phone link is up, scan shorter and
+           rest longer (about 20% duty instead of 75%). */
+        bool phone_up = nav_server_connected();
+        NimBLEScanResults res = scan->getResults(phone_up ? 1200 : 3000, false);
 
         const NimBLEAdvertisedDevice *dev      = nullptr;
         const NimBLEAdvertisedDevice *fallback = nullptr;
@@ -286,7 +292,7 @@ static void ble_task(void *)
                 last_none = millis();
                 hud_log_write("[BLE] сниффер не найден — повторяю скан\n");
             }
-            vTaskDelay(pdMS_TO_TICKS(1000));
+            vTaskDelay(pdMS_TO_TICKS(phone_up ? 6000 : 1000));
             continue;
         }
         if (HUD_LOG_BLE) arduino_printf("[BLE] найден %s, подключаюсь\n", dev->getAddress().toString().c_str());

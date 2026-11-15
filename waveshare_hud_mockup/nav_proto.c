@@ -161,6 +161,20 @@ static uint16_t lane_direction_mask(uint8_t direction)
     }
 }
 
+static group_result_t parse_g14(nav_snapshot_t *out, const uint8_t *v, uint8_t len)
+{
+    if (len != 5) return GROUP_BAD_LEN;
+    uint8_t kind = v[0];
+    if (kind == NAV_MANEUVER_KIND_RESERVED_NONE) return GROUP_ABSENT;
+    if (kind > NAV_MANEUVER_KIND_ROUNDABOUT) return GROUP_ABSENT;
+    uint32_t distance = rd_u32(v + 1);
+    if (distance > 2000000u) return GROUP_ABSENT;
+    out->next_maneuver.present = true;
+    out->next_maneuver.kind = kind;
+    out->next_maneuver.distance_m = distance;
+    return GROUP_OK;
+}
+
 static group_result_t parse_g12(nav_lanes_v2_t *out, const uint8_t *v, uint8_t len)
 {
     /* spec 5.12 / 13: a malformed G12 is absent, not an error — the rest of the
@@ -184,6 +198,27 @@ static group_result_t parse_g12(nav_lanes_v2_t *out, const uint8_t *v, uint8_t l
         out->kind[i] = (uint8_t)(lane[2] & 0x0Fu);
         out->recommended[i] = (lane[2] & NAV_LANE_V2_FLAGS_RECOMMENDED) != 0;
     }
+    return GROUP_OK;
+}
+
+/* spec 5.15: G15 is the next lane set, byte-for-byte the G12 layout. It is
+   stored and not drawn in this iteration, so the decoder only needs the same
+   validation as G12. */
+static group_result_t parse_g15(nav_lanes_v2_t *out, const uint8_t *v, uint8_t len)
+{
+    return parse_g12(out, v, len);
+}
+
+/* spec 5.16: G16 carries the arrival time as minutes from local midnight; 1440
+   and above cannot be a clock reading, so the group is absent. */
+static group_result_t parse_g16(nav_eta_t *out, const uint8_t *v, uint8_t len)
+{
+    out->present = false;
+    if (len != 2) return GROUP_ABSENT;
+    uint16_t minutes = rd_u16(v);
+    if (minutes > 1439) return GROUP_ABSENT;
+    out->present = true;
+    out->minutes = minutes;
     return GROUP_OK;
 }
 
@@ -330,6 +365,9 @@ static bool parse_state(nav_state_t *state, const uint8_t *msg, size_t len, uint
         case NAV_GROUP_G10_META: result = parse_g10(&parsed, v, glen); break;
         case NAV_GROUP_G11_ROUNDABOUT_EXIT: result = parse_g11(&parsed, v, glen); break;
         case NAV_GROUP_G12_LANES_V2: result = parse_g12(&parsed.lanes_v2, v, glen); break;
+        case NAV_GROUP_G14_NEXT_MANEUVER: result = parse_g14(&parsed, v, glen); break;
+        case NAV_GROUP_G15_LANES_NEXT: result = parse_g15(&parsed.lanes_next, v, glen); break;
+        case NAV_GROUP_G16_ETA_LOCAL: result = parse_g16(&parsed.eta, v, glen); break;
         default: result = GROUP_UNKNOWN; break;
         }
         count_group(state, group, result);
@@ -375,86 +413,7 @@ static bool position_value_valid(nav_position_t *position, const uint8_t *v)
     return true;
 }
 
-/* G13 pixels: one level per pixel, row-major. Kept out of nav_state_t so that
-   a state copy on the caller's stack stays small. */
-static uint8_t s_lanes_bitmap[NAV_LANES_BITMAP_MAX_PIXELS];
 
-const uint8_t *nav_proto_lanes_bitmap_pixels(const nav_state_t *state,
-                                            uint8_t *width, uint8_t *height)
-{
-    if (state == NULL || !state->lanes_bitmap.present) return NULL;
-    if (width != NULL) *width = state->lanes_bitmap.width;
-    if (height != NULL) *height = state->lanes_bitmap.height;
-    return s_lanes_bitmap;
-}
-
-/* type=3: the lane panel as a 2-bit picture, delivered in chunks. A chunk is
-   only applied to a matching assembly; the last chunk publishes the image. */
-static bool parse_raster(nav_state_t *state, const uint8_t *msg, size_t len, uint32_t now_ms)
-{
-    nav_lanes_bitmap_t *bm = &state->lanes_bitmap;
-    size_t i = 8;
-    size_t end = len - 2;
-    bool have_chunk = false;
-
-    while (i + 2 <= end) {
-        uint8_t group = msg[i];
-        uint8_t glen = msg[i + 1];
-        if (i + 2 + glen > end) { state->bad_lengths++; return false; }
-        const uint8_t *v = msg + i + 2;
-        i += 2u + glen;
-        if (group != NAV_GROUP_G13_LANES_BITMAP) { state->bad_values++; return false; }
-        if (have_chunk) { state->bad_values++; return false; }
-        have_chunk = true;
-
-        if (glen < 7 || ((glen - 5u) & 1u)) { state->bad_lengths++; return false; }
-        uint8_t index = v[0], total = v[1], w = v[2], h = v[3], flags = v[4];
-        if (total < 1 || index >= total) { state->bad_values++; return false; }
-        if (w < 1 || h < 1 || h > NAV_LANES_BITMAP_MAX_H ||
-            (uint32_t)w * h > NAV_LANES_BITMAP_MAX_PIXELS) { state->bad_values++; return false; }
-        if (flags & 0xFBu) { state->bad_values++; return false; }
-
-        uint32_t pixels = (uint32_t)w * h;
-        if (index == 0) {
-            bm->width = w;
-            bm->height = h;
-            bm->filled = 0;
-            bm->chunk_total = total;
-            bm->chunks_received = 0;
-            bm->assembling = true;
-        } else if (!bm->assembling || total != bm->chunk_total ||
-                   w != bm->width || h != bm->height) {
-            bm->assembling = false;
-            state->bad_values++;
-            return false;
-        }
-
-        uint32_t at = bm->filled;
-        for (uint8_t p = 5; p + 1 < glen; p += 2) {
-            uint8_t count = v[p];
-            uint8_t level = v[p + 1];
-            if (count == 0 || level > 3 || at + count > pixels) {
-                bm->assembling = false;
-                state->bad_values++;
-                return false;
-            }
-            memset(s_lanes_bitmap + at, level, count);
-            at += count;
-        }
-        bm->filled = (uint16_t)at;
-        bm->chunks_received++;
-        bm->updated_ms = now_ms ? now_ms : 1;
-        if (bm->chunks_received >= bm->chunk_total) {
-            bm->assembling = false;
-            if (bm->filled == pixels) bm->present = true;
-            else { bm->present = false; state->bad_values++; }
-        }
-    }
-
-    if (!have_chunk) { state->bad_values++; return false; }
-    state->raster_sequence = rd_u32(msg + 2);
-    return true;
-}
 
 static bool parse_position(nav_state_t *state, const uint8_t *msg, size_t len, uint32_t now_ms)
 {
@@ -502,6 +461,20 @@ void nav_proto_init(nav_state_t *state)
 {
     memset(state, 0, sizeof *state);
     state->stale = true;
+}
+
+/* Link dropped: keep the last snapshot so a short reconnect
+   does not blank the screen, but end the session so the overlay ages out via
+   the usual stale paths (mode=idle on the next snapshot of CAN sources). */
+void nav_proto_on_disconnect(nav_state_t *state, uint32_t now_ms)
+{
+    if (state == NULL) return;
+    /* End the session but keep every last value, the lanes bitmap included:
+       the picture retires via its own TTL instead of blanking on a short
+       reconnect. */
+    state->snapshot.session.present = false;
+    state->stale = true;
+    (void)now_ms;
 }
 
 bool nav_proto_on_write(nav_state_t *state, const uint8_t *data, size_t len, uint32_t now_ms)
@@ -554,12 +527,11 @@ bool nav_proto_on_write(nav_state_t *state, const uint8_t *data, size_t len, uin
     if (msg_len < 13) return false;
     if (msg[0] != NAV_PROTO_VERSION) { state->bad_versions++; return false; }
     uint8_t type = msg[1];
-    if (type != 1 && type != 2 && type != 3) { state->bad_types++; return false; }
+    if (type != 1 && type != 2) { state->bad_types++; return false; }
     if (rd_u16(msg + msg_len - 2) != nav_proto_crc16(msg, msg_len - 2)) {
         state->crc_errors++;
         return false;
     }
-    if (type == 3) return parse_raster(state, msg, msg_len, now_ms);
     return type == 1 ? parse_state(state, msg, msg_len, now_ms)
                      : parse_position(state, msg, msg_len, now_ms);
 }
@@ -585,6 +557,8 @@ void nav_proto_tick(nav_state_t *state, uint32_t now_ms)
             state->snapshot.camera.present = false;
             state->snapshot.road_event.present = false;
             state->snapshot.remaining.present = false;
+            state->snapshot.lanes_next.present = false;
+            state->snapshot.eta.present = false;
         } else {
             state->stale = age > NAV_PROTO_STALE_MS;
         }
@@ -595,14 +569,6 @@ void nav_proto_tick(nav_state_t *state, uint32_t now_ms)
          (uint32_t)(now_ms - state->position_received_ms) > NAV_PROTO_POSITION_TTL_MS))
         state->position.valid = false;
 
-    /* The raster panel lives on its own timer: it is sent on change, so silence
-       does not mean "no lanes" until the image is actually stale. */
-    if (state->lanes_bitmap.present &&
-        (state->lanes_bitmap.updated_ms == 0 ||
-         (uint32_t)(now_ms - state->lanes_bitmap.updated_ms) > NAV_PROTO_LANE_BITMAP_TTL_MS)) {
-        state->lanes_bitmap.present = false;
-        state->lanes_bitmap.assembling = false;
-    }
 }
 
 bool nav_proto_state_fresh(const nav_state_t *state, uint32_t now_ms)

@@ -48,7 +48,8 @@ void hud_settings_load(void)
                    hud_get_accel_bar() ? "вкл" : "выкл", hud_get_fuel_mode() == 1 ? "средний" : hud_get_fuel_mode() == 0 ? "мгновенный" : "выкл",
                    (unsigned)hud_sound_get_volume(), (unsigned)hud_get_overspeed_tol(), hud_light_enabled() ? "вкл" : "выкл",
                    hud_get_cams() ? "вкл" : "выкл",
-                   hud_get_cam_src() == 0 ? "база" : hud_get_cam_src() == 1 ? "телефон" : "оба");
+                   hud_get_cam_src() == 0 ? "база" : hud_get_cam_src() == 1 ? "телефон" :
+                   hud_get_cam_src() == 2 ? "оба" : "авто");
 }
 
 void hud_settings_save(void)

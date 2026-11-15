@@ -23,7 +23,7 @@ extern "C" {
 #define NAV_PROTO_MAX_TEXT_BYTES 64
 #define NAV_PROTO_STREET_BYTES 65
 #define NAV_PROTO_LANE_COUNT 8
-#define NAV_PROTO_GROUP_COUNT 14
+#define NAV_PROTO_GROUP_COUNT 18
 
 typedef struct {
     bool present;
@@ -57,28 +57,6 @@ typedef struct {
     uint8_t kind[NAV_PROTO_LANE_COUNT];
     bool recommended[NAV_PROTO_LANE_COUNT];
 } nav_lanes_v2_t;
-
-/* G13 lanes bitmap: the lane panel as a 2-bit picture (type=3), sent in chunks.
-   levels[] holds one level per pixel, row-major; 0 transparent, 1 dim,
-   2 normal, 3 bright. It is drawn instead of the structured panel. */
-#define NAV_LANES_BITMAP_MAX_W     228
-#define NAV_LANES_BITMAP_MAX_H     64
-#define NAV_LANES_BITMAP_MAX_PIXELS (NAV_LANES_BITMAP_MAX_W * NAV_LANES_BITMAP_MAX_H)
-#define NAV_PROTO_LANE_BITMAP_TTL_MS 5000u
-
-typedef struct {
-    bool present;
-    bool assembling;
-    uint8_t width;
-    uint8_t height;
-    uint16_t filled;                                  /* pixels decoded so far */
-    uint8_t chunk_total;
-    uint8_t chunks_received;
-    uint32_t updated_ms;
-} nav_lanes_bitmap_t;
-
-/* Pixel buffer lives in nav_proto.c: 228x64 bytes would not fit a task stack
-   when a state copy is taken. NULL when no complete image is present. */
 
 typedef struct {
     bool present;
@@ -115,6 +93,13 @@ typedef struct {
     int64_t observed_at_ms;
 } nav_meta_t;
 
+/* G16 ETA as minutes from local midnight (0..1439); the HUD formats the clock
+   and the language, the phone never sends a string (spec 5.16). */
+typedef struct {
+    bool present;
+    uint16_t minutes;
+} nav_eta_t;
+
 typedef struct {
     bool valid;
     double lat;
@@ -129,9 +114,11 @@ typedef struct {
 typedef struct {
     nav_session_t session;
     nav_maneuver_t maneuver;
+    nav_maneuver_t next_maneuver;   /* G14: the maneuver after the current one */
     nav_roundabout_exit_t roundabout_exit;
     nav_lanes_t lanes;              /* G2 as received: one direction byte per cell */
     nav_lanes_v2_t lanes_v2;        /* G12 as received */
+    nav_lanes_v2_t lanes_next;      /* G15 as received: stored, not drawn in v1 */
     nav_lanes_v2_t lanes_display;   /* panel to draw: G12 when valid, otherwise G2 */
     nav_text_t next_street;
     nav_text_t current_street;
@@ -140,16 +127,15 @@ typedef struct {
     nav_road_event_t road_event;
     nav_remaining_t remaining;
     nav_meta_t meta;
+    nav_eta_t eta;                  /* G16: arrival time, stored, not drawn in v1 */
 } nav_snapshot_t;
 
 typedef struct {
     nav_snapshot_t snapshot;
     nav_position_t position;
-    nav_lanes_bitmap_t lanes_bitmap;   /* type=3 G13, kept outside the snapshot */
 
     uint32_t state_sequence;
     uint32_t position_sequence;
-    uint32_t raster_sequence;
     uint32_t state_received_ms;
     uint32_t position_received_ms;
     bool stale;
@@ -178,10 +164,9 @@ typedef struct {
 
 void nav_proto_init(nav_state_t *state);
 
-/* G13 pixels (level 0..3 per pixel, row-major) when a complete image is present
-   and still fresh; NULL otherwise. The buffer is owned by nav_proto.c. */
-const uint8_t *nav_proto_lanes_bitmap_pixels(const nav_state_t *state,
-                                            uint8_t *width, uint8_t *height);
+/* Link dropped: end the session but keep the last values so a short reconnect
+   does not blank the panels. */
+void nav_proto_on_disconnect(nav_state_t *state, uint32_t now_ms);
 
 /* Feed one BLE write (whole message or one fragment). Returns true when a
    complete, valid message was applied. */

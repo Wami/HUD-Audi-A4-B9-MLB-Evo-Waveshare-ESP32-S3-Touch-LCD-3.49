@@ -253,7 +253,7 @@ int main(void)
               "lanes_v2_kind5: lane drawn");
     }
 
-    /* max_snapshot: the 195-byte budget vector decodes a full 8-lane G12. */
+    /* max_snapshot: the 196-byte budget vector decodes a full 8-lane G12. */
     {
         nav_state_t state;
         nav_proto_init(&state);
@@ -279,10 +279,13 @@ int main(void)
               "max_snapshot: last lane");
         CHECK(state.snapshot.next_street.length == 64 && state.snapshot.current_street.length == 64,
               "max_snapshot: 64-byte streets");
-        CHECK(state.snapshot.speed_limit.kph == 60 && state.snapshot.remaining.present,
-              "max_snapshot: limit and remaining");
+        CHECK(!state.snapshot.speed_limit.present && state.snapshot.remaining.present,
+              "max_snapshot: limit dropped by the budget, remaining kept");
         CHECK(!state.snapshot.camera.present && !state.snapshot.road_event.present &&
-              !state.snapshot.meta.present, "max_snapshot: budget-dropped groups absent");
+              !state.snapshot.meta.present && !state.snapshot.lanes_next.present,
+              "max_snapshot: budget-dropped groups absent");
+        CHECK(state.snapshot.eta.present && state.snapshot.eta.minutes == 545,
+              "max_snapshot: G16 survives the budget drops");
 
         /* G12 lives in the snapshot, so the common watchdog clears it at 15 s. */
         nav_proto_tick(&state, 3000);
@@ -294,6 +297,64 @@ int main(void)
         nav_proto_tick(&state, 16001);
         CHECK(!state.snapshot.lanes_v2.present && !state.snapshot.lanes_display.present,
               "max_snapshot: lanes cleared after 15 s");
+    }
+
+    /* G15 + G16: the next lane set and the arrival time (spec 5.15 / 5.16) */
+    {
+        nav_state_t state;
+        nav_proto_init(&state);
+        const nav_golden_vector *vector = golden("lanes_next_v2");
+        CHECK(vector != NULL && vector->len <= NAV_PROTO_MAX_MESSAGE_BYTES,
+              "lanes_next_v2: vector present and within the budget");
+        CHECK(feed(&state, vector, 1000), "lanes_next_v2: accepted");
+        CHECK(state.snapshot.lanes_v2.present && state.snapshot.lanes_v2.count == 2,
+              "lanes_next_v2: main set is G12");
+        CHECK(state.snapshot.lanes_next.present && state.snapshot.lanes_next.count == 2,
+              "lanes_next_v2: G15 stored");
+        CHECK(state.snapshot.lanes_next.mask[0] == NAV_LANE_MANEUVER_MASK_LEFT90 &&
+              state.snapshot.lanes_next.recommended[0],
+              "lanes_next_v2: first next lane is a recommended left");
+        CHECK(state.snapshot.lanes_next.mask[1] == NAV_LANE_MANEUVER_MASK_STRAIGHT,
+              "lanes_next_v2: second next lane goes straight");
+        /* The next set is stored but must not replace what is drawn. */
+        CHECK(state.snapshot.lanes_display.count == state.snapshot.lanes_v2.count &&
+              state.snapshot.lanes_display.mask[0] == state.snapshot.lanes_v2.mask[0],
+              "lanes_next_v2: G15 does not change the drawn panel");
+        CHECK(state.snapshot.eta.present && state.snapshot.eta.minutes == 545,
+              "lanes_next_v2: ETA is 09:05 as minutes from local midnight");
+
+        /* A snapshot without G15/G16 clears both, like every other group. */
+        const nav_golden_vector *plain = golden("route_right_300m");
+        CHECK(feed(&state, plain, 2000), "lanes_next_v2: following snapshot accepted");
+        CHECK(!state.snapshot.lanes_next.present && !state.snapshot.eta.present,
+              "lanes_next_v2: G15 and G16 cleared by the next snapshot");
+
+        /* A malformed G15 is dropped alone: G0 and G16 of the same message apply. */
+        nav_proto_init(&state);
+        CHECK(feed(&state, negative("lanes_next_bad_length"), 3000),
+              "lanes_next_bad_length: snapshot still accepted");
+        CHECK(!state.snapshot.lanes_next.present && state.snapshot.session.mode == NAV_MODE_ROUTE &&
+              state.snapshot.eta.minutes == 545,
+              "lanes_next_bad_length: only G15 dropped");
+
+        nav_proto_init(&state);
+        CHECK(feed(&state, negative("lanes_next_reserved_bits"), 3100),
+              "lanes_next_reserved_bits: snapshot still accepted");
+        CHECK(!state.snapshot.lanes_next.present && state.snapshot.eta.minutes == 545,
+              "lanes_next_reserved_bits: only G15 dropped");
+
+        nav_proto_init(&state);
+        CHECK(feed(&state, negative("eta_out_of_range"), 3200),
+              "eta_out_of_range: snapshot still accepted");
+        CHECK(!state.snapshot.eta.present && state.snapshot.session.present,
+              "eta_out_of_range: only G16 dropped");
+
+        /* 15 s of silence clears the stored ETA as well. */
+        nav_proto_init(&state);
+        CHECK(feed(&state, vector, 1000), "lanes_next_v2: reaccepted");
+        nav_proto_tick(&state, 17000);
+        CHECK(!state.snapshot.eta.present && !state.snapshot.lanes_next.present,
+              "lanes_next_v2: cleared after 15 s of silence");
     }
 
     /* position */
@@ -421,6 +482,29 @@ int main(void)
         }
     }
 
+    /* G15/G16 negatives: the malformed group is dropped, everything else applies. */
+    {
+        static const char *const ids[] = { "lanes_next_bad_length", "lanes_next_reserved_bits",
+                                           "eta_out_of_range" };
+        nav_state_t state;
+        for (size_t k = 0; k < sizeof ids / sizeof ids[0]; k++) {
+            char label[96];
+            bool only_lanes = strcmp(ids[k], "eta_out_of_range") != 0;
+            nav_proto_init(&state);
+            snprintf(label, sizeof label, "%s: message applied", ids[k]);
+            CHECK(feed(&state, negative(ids[k]), 1000), label);
+            snprintf(label, sizeof label, "%s: G15 absent", ids[k]);
+            CHECK(!state.snapshot.lanes_next.present, label);
+            snprintf(label, sizeof label, "%s: session kept", ids[k]);
+            CHECK(state.snapshot.session.mode == NAV_MODE_ROUTE, label);
+            snprintf(label, sizeof label, "%s: G16 %s", ids[k], only_lanes ? "kept" : "absent");
+            CHECK(only_lanes ? (state.snapshot.eta.present && state.snapshot.eta.minutes == 545)
+                             : !state.snapshot.eta.present, label);
+            snprintf(label, sizeof label, "%s: no arrival time leaks from G15", ids[k]);
+            CHECK(state.snapshot.eta.present == only_lanes, label);
+        }
+    }
+
     /* watchdog: STALE at 3 s, zones cleared at 15 s */
     {
         nav_state_t state;
@@ -437,6 +521,17 @@ int main(void)
               !state.snapshot.speed_limit.present && !state.snapshot.remaining.present,
               "watchdog: G1..G8 cleared after 15 s");
         CHECK(state.snapshot.session.present, "watchdog: G0 kept");
+    }
+
+    /* G15/G16 expire with the same 15 s gap as the drawn groups (spec 9.2) */
+    {
+        nav_state_t state;
+        nav_proto_init(&state);
+        CHECK(feed(&state, golden("lanes_next_v2"), 1000), "g15 ttl: snapshot accepted");
+        CHECK(state.snapshot.lanes_next.present && state.snapshot.eta.present, "g15 ttl: both stored");
+        nav_proto_tick(&state, 16001);
+        CHECK(!state.snapshot.lanes_next.present, "g15 ttl: next lanes cleared after 15 s");
+        CHECK(!state.snapshot.eta.present, "g15 ttl: arrival time cleared after 15 s");
     }
 
     /* position TTL: 5 s by receive time */

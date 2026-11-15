@@ -48,30 +48,35 @@ static uint8_t bar_from_distance(uint32_t meters)
     return (uint8_t)(meters * 100u / NAV_BRIDGE_BAR_FAR_M);
 }
 
+static bool maneuver_codes(uint8_t kind, uint8_t *main, uint8_t *dir)
+{
+    switch (kind) {
+    case NAV_MANEUVER_KIND_LEFT:         *main = 0x0D; *dir = 0x40; return true; /* Turn left */
+    case NAV_MANEUVER_KIND_RIGHT:        *main = 0x0D; *dir = 0xC0; return true; /* Turn right */
+    case NAV_MANEUVER_KIND_LEFT_WIDE:    *main = 0x0D; *dir = 0x30; return true; /* keep left */
+    case NAV_MANEUVER_KIND_RIGHT_WIDE:   *main = 0x0D; *dir = 0xB0; return true; /* keep right */
+    case NAV_MANEUVER_KIND_LEFT_SHARP:   *main = 0x0D; *dir = 0x50; return true;
+    case NAV_MANEUVER_KIND_RIGHT_SHARP:  *main = 0x0D; *dir = 0xD0; return true;
+    case NAV_MANEUVER_KIND_U_TURN_LEFT:  *main = 0x19; *dir = 0x40; return true;
+    case NAV_MANEUVER_KIND_U_TURN_RIGHT: *main = 0x19; *dir = 0xC0; return true;
+    case NAV_MANEUVER_KIND_STRAIGHT:     *main = 0x0B; *dir = 0x00; return true; /* FollowStreet */
+    case NAV_MANEUVER_KIND_FINISH:       *main = 0x03; *dir = 0x00; return true; /* Arrived */
+    case NAV_MANEUVER_KIND_REROUTING:    *main = 0x09; *dir = 0x00; return true; /* "..." */
+    /* No exit direction in v1: the phone uses a fixed upper-right exit
+       (45°, sector 14) as the neutral roundabout symbol; the HUD keeps the
+       exit number in the centre. */
+    case NAV_MANEUVER_KIND_ROUNDABOUT:   *main = 0x15; *dir = 0xE0; return true; /* upper-right */
+    default: return false;
+    }
+}
+
 static void map_maneuver(HudData *data, const nav_maneuver_t *maneuver)
 {
     if (!maneuver->present) return;
 
     uint8_t main = 0;
     uint8_t dir = 0;
-    switch (maneuver->kind) {
-    case NAV_MANEUVER_KIND_LEFT:         main = 0x0D; dir = 0x40; break; /* Turn left */
-    case NAV_MANEUVER_KIND_RIGHT:        main = 0x0D; dir = 0xC0; break; /* Turn right */
-    case NAV_MANEUVER_KIND_LEFT_WIDE:    main = 0x0D; dir = 0x30; break; /* keep left */
-    case NAV_MANEUVER_KIND_RIGHT_WIDE:   main = 0x0D; dir = 0xB0; break; /* keep right */
-    case NAV_MANEUVER_KIND_LEFT_SHARP:   main = 0x0D; dir = 0x50; break;
-    case NAV_MANEUVER_KIND_RIGHT_SHARP:  main = 0x0D; dir = 0xD0; break;
-    case NAV_MANEUVER_KIND_U_TURN_LEFT:  main = 0x19; dir = 0x40; break;
-    case NAV_MANEUVER_KIND_U_TURN_RIGHT: main = 0x19; dir = 0xC0; break;
-    case NAV_MANEUVER_KIND_STRAIGHT:     main = 0x0B; dir = 0x00; break; /* FollowStreet */
-    case NAV_MANEUVER_KIND_FINISH:       main = 0x03; dir = 0x00; break; /* Arrived */
-    case NAV_MANEUVER_KIND_REROUTING:    main = 0x09; dir = 0x00; break; /* "..." */
-    /* No exit direction in v1: the phone uses a fixed upper-right exit
-       (45°, sector 14) as the neutral roundabout symbol; the HUD keeps the
-       exit number in the centre. */
-    case NAV_MANEUVER_KIND_ROUNDABOUT:   main = 0x15; dir = 0xE0; break; /* upper-right */
-    default: return;
-    }
+    if (!maneuver_codes(maneuver->kind, &main, &dir)) return;
 
     data->rg_active = 1;
     data->man_main = main;
@@ -87,6 +92,19 @@ static void map_maneuver(HudData *data, const nav_maneuver_t *maneuver)
                      ? 0xFF
                      : bar_from_distance(maneuver->distance_m);
     data->valid |= V_MAN | V_MDIST;
+}
+
+/* G14: the maneuver after the current one. It fills the same CAN fields as
+   Maneuver_2, so the existing small grey arrow in the top right corner shows the
+   phone's next maneuver with no new widgets. */
+static void map_next_maneuver(HudData *data, const nav_maneuver_t *next)
+{
+    if (!next->present) return;
+    uint8_t main = 0;
+    uint8_t dir = 0;
+    if (!maneuver_codes(next->kind, &main, &dir)) return;
+    data->man2_main = main;
+    data->man2_dir = dir;
 }
 
 static void map_remaining(HudData *data, const nav_remaining_t *remaining)
@@ -160,6 +178,7 @@ void nav_bridge_apply(HudData *data, uint32_t now_ms)
         state.snapshot.session.present &&
         state.snapshot.session.mode != NAV_MODE_IDLE) {
         map_maneuver(data, &state.snapshot.maneuver);
+        map_next_maneuver(data, &state.snapshot.next_maneuver);
         if (state.snapshot.maneuver.present &&
             state.snapshot.maneuver.kind == NAV_MANEUVER_KIND_ROUNDABOUT &&
             state.snapshot.roundabout_exit.present) {
@@ -206,17 +225,6 @@ uint32_t nav_anim_threshold_m(uint16_t speed_kmh)
                (uint32_t)(HUD_ANIM_SPD_HI_KMH - HUD_ANIM_SPD_LO_KMH);
 }
 
-/* Raster lane panel (type=3 G13) for the renderer: NULL unless a complete,
-   fresh image arrived. The pixels live in nav_proto.c and are level 0..3. */
-const uint8_t *nav_bridge_lanes_bitmap(uint8_t *width, uint8_t *height, uint32_t now_ms)
-{
-    nav_state_t state;
-    if (!nav_server_copy(&state)) return NULL;
-    if (!nav_proto_state_fresh(&state, now_ms)) return NULL;
-    const nav_session_t *session = &state.snapshot.session;
-    if (session->present && session->mode == NAV_MODE_IDLE) return NULL;
-    return nav_proto_lanes_bitmap_pixels(&state, width, height);
-}
 
 /* Lane panel for the renderer: nav_proto already merged G12 over G2 into
    snapshot.lanes_display, so the bridge only applies the same session gate as
@@ -233,5 +241,50 @@ bool nav_bridge_lanes(nav_lanes_v2_t *out, uint32_t now_ms)
     const nav_lanes_v2_t *lanes = &state.snapshot.lanes_display;
     if (!lanes->present || lanes->count == 0) return false;
     if (out != NULL) *out = *lanes;
+    return true;
+}
+
+/* The maneuver after the current one (G14). Freshness and the session gate are
+   the same as for G1: while the group is in the last snapshot it is drawn, and
+   a snapshot without it means the Navigator has no next maneuver. */
+bool nav_bridge_next_maneuver(nav_maneuver_t *out, uint32_t now_ms)
+{
+    nav_state_t state;
+    if (!nav_server_copy(&state)) return false;
+    if (!nav_proto_state_fresh(&state, now_ms)) return false;
+    const nav_session_t *session = &state.snapshot.session;
+    if (!session->present) return false;
+    if (session->mode != NAV_MODE_ROUTE) return false;
+    const nav_maneuver_t *next = &state.snapshot.next_maneuver;
+    if (!next->present || next->kind == 0) return false;
+    if (out != NULL) *out = *next;
+    return true;
+}
+
+bool nav_bridge_lanes_next(nav_lanes_v2_t *out, uint32_t now_ms)
+{
+    nav_state_t state;
+    if (!nav_server_copy(&state)) return false;
+    if (!nav_proto_state_fresh(&state, now_ms)) return false;
+    const nav_session_t *session = &state.snapshot.session;
+    if (!session->present) return false;
+    if (session->mode == NAV_MODE_IDLE) return false;
+    const nav_lanes_v2_t *lanes = &state.snapshot.lanes_next;
+    if (!lanes->present || lanes->count == 0) return false;
+    if (out != NULL) *out = *lanes;
+    return true;
+}
+
+bool nav_bridge_eta_minutes(uint16_t *minutes, uint32_t now_ms)
+{
+    nav_state_t state;
+    if (!nav_server_copy(&state)) return false;
+    if (!nav_proto_state_fresh(&state, now_ms)) return false;
+    const nav_session_t *session = &state.snapshot.session;
+    if (!session->present) return false;
+    if (session->mode != NAV_MODE_ROUTE) return false;
+    const nav_eta_t *eta = &state.snapshot.eta;
+    if (!eta->present) return false;
+    if (minutes != NULL) *minutes = eta->minutes;
     return true;
 }

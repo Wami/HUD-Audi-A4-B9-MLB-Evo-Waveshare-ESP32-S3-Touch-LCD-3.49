@@ -26,7 +26,7 @@ It only listens to the car CAN bus via a BLE sniffer/gateway or its onboard TWAI
 - **Never call LVGL outside its timers** (`hud_update_cb`, `anim_timer_cb`, menu/OTA timers). CAN/BLE/audio run on other tasks and cores; direct LVGL calls race.
 - `.c` files are C, `.cpp`/`.ino` are C++. Headers shared by both need `extern "C"` guards (see `hud_data.h`).
 - Platform differences use `#if HUD_PLATFORM == HUD_PLATFORM_MQB`. MQB lacks several MLB frames (ACC_12/14, 0x64F wheel, pre-sense), so check both paths when changing decoding.
-- A BLE navigation channel from an Android phone (GATT server, parallel to `HUD_DATA_SOURCE`, data takes priority over BAP) is frozen in `../protocol/spec.md` (v1), with `../protocol/schema/protocol.json` and `../protocol/vectors/golden.json`. Implemented: `ble_nav_server.cpp` (GATT peripheral, `HUD_NAV_SERVER_ENABLE`), `nav_proto.c` (pure C decoder) and `nav_bridge.c` (overlay onto BAP/VZE fields: G1/G5/G8/G9; G6 cached for the camera block). `hud_update_cb` calls `nav_bridge_apply()` after `hud_data_snapshot()`, so phone data wins over BAP/VZE/PSD while fresh. Camera source is a menu option (`HUD_CAM_SRC` / NVS `camsrc`: local db / phone / both) handled in `cams_update`. Don't invent a different protocol or transport.
+- A BLE navigation channel from an Android phone (GATT server, parallel to `HUD_DATA_SOURCE`, data takes priority over BAP) is frozen in `../protocol/spec.md` (v1), with `../protocol/schema/protocol.json` and `../protocol/vectors/golden.json`. Implemented: `ble_nav_server.cpp` (GATT peripheral, `HUD_NAV_SERVER_ENABLE`), `nav_proto.c` (pure C decoder) and `nav_bridge.c` (overlay onto BAP/VZE fields: G1/G5/G8/G9; G6 cached for the camera block). `hud_update_cb` calls `nav_bridge_apply()` after `hud_data_snapshot()`, so phone data wins over BAP/VZE/PSD while fresh. Camera source is a menu option (`HUD_CAM_SRC` / NVS `camsrc`: local db / phone / both / auto — auto prefers phone G6 and falls back to the db) handled in `cams_update`. Don't invent a different protocol or transport.
 
 ## Configuration traps
 - `waveshare_hud_mockup/hud_config.h` is the source of truth. The README "Default" tables and comments have been out of sync with the actual defines (data source and `HUD_PLATFORM` have differed); verify before assuming.
@@ -106,7 +106,7 @@ It only listens to the car CAN bus via a BLE sniffer/gateway or its onboard TWAI
   `gcc -O2 -std=c11 -Wall -Wextra -Werror -o /tmp/nav_bridge_test tools/nav_bridge_test.c waveshare_hud_mockup/nav_bridge.c waveshare_hud_mockup/nav_proto.c -Iwaveshare_hud_mockup -lm && /tmp/nav_bridge_test`
 - Inspect changing CAN bits:
   `python3 tools/can_bitdiff.py can_log_0001.txt.lzma 0x397 0x31E --ignore 0-11`
-- `hud_diag_t` (NVS `hudd`, `HUD_DIAG_VER 5`) also stores phone-channel counters (`nav_snapshots`, `nav_positions`, `nav_crc`, `nav_unknown`, `nav_bad_len`, per-group `nav_groups[14]` — 13 групп G0..G12, слот 0 не используется) and the camera source; the OTA diagnostics page shows them.
+- `hud_diag_t` (NVS `hudd`, `HUD_DIAG_VER 5`) also stores phone-channel counters (`nav_snapshots`, `nav_positions`, `nav_crc`, `nav_unknown`, `nav_bad_len`, per-group `nav_groups[18]` — id-based counters for G0..G16, slot 0 unused) and the camera source; the OTA diagnostics page shows them.
 
 ## Conventions
 - Code comments, log strings, and much documentation are Russian. `README.md` and `README_ru.md` are parallel; update both when behavior/docs change.

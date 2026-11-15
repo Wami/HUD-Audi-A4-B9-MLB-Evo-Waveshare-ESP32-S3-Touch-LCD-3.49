@@ -63,6 +63,7 @@ extern "C" {
 }
 #endif
 
+
 /* ---------- цвета ---------- */
 #define C_GREEN      0x4ad94a
 #define C_BLINK_GRN  0x00cc00
@@ -373,7 +374,7 @@ static bool cams_update(uint32_t now, const HudData *d, uint16_t *lim_for_speed)
     g_diag.ticks++;
     if (d->valid & V_SPEED) { if (d->speed_kmh > g_diag.max_spd) g_diag.max_spd = d->speed_kmh; }
 
-    bool local_enabled = g_cams_on && (g_cam_src == 0 || g_cam_src == 2);
+    bool local_enabled = g_cams_on && (g_cam_src == 0 || g_cam_src == 2 || g_cam_src == 3);
     bool gate = false;
     if (!g_cams_on) g_diag.no_cams_on++;
     else if (local_enabled) {
@@ -423,7 +424,7 @@ static bool cams_update(uint32_t now, const HudData *d, uint16_t *lim_for_speed)
     /* Телефонная камера G6: только расстояние, без лимита и направления. */
     cam_hit_t phone_h = {0}; bool phone_hit = false;
     float phone_dist = 0;
-    if (g_cams_on && (g_cam_src == 1 || g_cam_src == 2) &&
+    if (g_cams_on && (g_cam_src == 1 || g_cam_src == 2 || g_cam_src == 3) &&
         nav_bridge_camera(&phone_dist) && phone_dist > 0) {
         phone_h.dist_m = phone_dist;
         phone_h.idx = PHONE_CAM_ID;
@@ -435,6 +436,12 @@ static bool cams_update(uint32_t now, const HudData *d, uint16_t *lim_for_speed)
         if (g_cam_src == 1) { hit = phone_hit; h = phone_h; }
         else if (g_cam_src == 2) {
             if (phone_hit && (!local_hit || phone_h.dist_m < local_h.dist_m)) { hit = true; h = phone_h; }
+            else { hit = local_hit; h = local_h; }
+        } else if (g_cam_src == 3) {
+            /* Авто: пока телефон отдаёт G6 — показываем его камеру (она знает о
+               камерах на маршруте, а не только о тех, что есть в базе), а когда
+               G6 пропадает — молча откатываемся к своей базе. */
+            if (phone_hit) { hit = true; h = phone_h; }
             else { hit = local_hit; h = local_h; }
         } else { hit = local_hit; h = local_h; }
     }
@@ -488,59 +495,10 @@ static lv_obj_t *lanes_panel;
 static nav_lanes_v2_t lane_now;      /* состав, который рисуем */
 static bool lane_have;               /* есть что рисовать */
 static uint32_t lane_sig;            /* состав последней отрисовки — не перерисовывать зря */
-/* Растровая панель (type=3 G13): буфер принадлежит nav_proto.c и живёт до
-   следующей картинки, поэтому здесь храним только указатель и размеры. */
-static const uint8_t *lane_raster;
-static uint8_t lane_raster_w, lane_raster_h;
-static uint32_t lane_raster_sig;
 
-/* Уровни 0..3 из G13: 0 — фон, 1 — приглушённая полоса, 2 — обычная,
-   3 — рекомендованная. Рисуем серым по тёмному фону, как просили. */
-static lv_color_t lane_level_color(uint8_t level)
-{
-    switch (level) {
-    case 1: return lv_color_hex(0x4A4A4A);
-    case 2: return lv_color_hex(0x9E9E9E);
-    default: return lv_color_hex(0xFFFFFF);
-    }
-}
 
-/* Растр рисуется 1:1 и центрируется в панели: телефон присылает картинку с
-   сохранением пропорций (высота ≤ 32), растягивать её нельзя — стрелки
-   потеряют форму. */
-static void lanes_draw_raster(lv_draw_ctx_t *ctx, const lv_area_t *box)
-{
-    if (lane_raster == NULL || lane_raster_w == 0 || lane_raster_h == 0) return;
-    int ox = box->x1 + (LANES_W - lane_raster_w) / 2;
-    int oy = box->y1 + (LANES_H - lane_raster_h) / 2;
-    if (ox < box->x1) ox = box->x1;
-    if (oy < box->y1) oy = box->y1;
 
-    lv_draw_rect_dsc_t dsc;
-    lv_draw_rect_dsc_init(&dsc);
-    dsc.bg_opa = LV_OPA_COVER;
-    dsc.radius = 0;
 
-    for (int y = 0; y < lane_raster_h; y++) {
-        const uint8_t *row = lane_raster + (size_t)y * lane_raster_w;
-        int x = 0;
-        while (x < lane_raster_w) {
-            uint8_t level = row[x];
-            int run = 1;
-            while (x + run < lane_raster_w && row[x + run] == level) run++;
-            if (level != 0) {
-                lv_area_t r;
-                r.x1 = (lv_coord_t)(ox + x);
-                r.y1 = (lv_coord_t)(oy + y);
-                r.x2 = (lv_coord_t)(ox + x + run - 1);
-                r.y2 = (lv_coord_t)(oy + y);
-                dsc.bg_color = lane_level_color(level);
-                lv_draw_rect(ctx, &dsc, &r);
-            }
-            x += run;
-        }
-    }
-}
 
 /* Панель — один объект LVGL: знаки и пиктограммы рисуются в обработчике
    DRAW_POST. Отдельные объекты на каждую полосу съедали пул LVGL
@@ -548,14 +506,12 @@ static void lanes_draw_raster(lv_draw_ctx_t *ctx, const lv_area_t *box)
    только lv_draw_img по готовым маскам, без дочерних объектов.
    Знаки стоят плотной группой по центру панели: берётся самый крупный набор
    (32 / 30 / 25 px), при котором группа ещё влезает в ширину панели. */
-static void lanes_draw_cb(lv_event_t *e)
-{
+static void lanes_draw_cb(lv_event_t *e){
     lv_obj_t *obj = lv_event_get_target(e);
     lv_draw_ctx_t *ctx = lv_event_get_draw_ctx(e);
     lv_area_t box;
     lv_obj_get_coords(obj, &box);
 
-    if (lane_raster != NULL) { lanes_draw_raster(ctx, &box); return; }
     if (!lane_have) return;
 
     int count = lane_now.count;
@@ -638,7 +594,7 @@ static void lanes_build(lv_obj_t *scr)
     lv_obj_set_pos(lanes_panel, LANES_X, LANES_Y);
     lv_obj_set_style_radius(lanes_panel, 10, 0);
     lv_obj_set_style_bg_color(lanes_panel, lv_color_hex(C_LANES_BG), 0);
-    lv_obj_set_style_bg_opa(lanes_panel, 210, 0);          /* полупрозрачный тёмный фон */
+    lv_obj_set_style_bg_opa(lanes_panel, 0, 0);            /* без фона: только стрелки */
     lv_obj_set_style_border_width(lanes_panel, 0, 0);      /* без обводки */
     lv_obj_set_style_pad_all(lanes_panel, 0, 0);
     lv_obj_clear_flag(lanes_panel, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
@@ -699,26 +655,6 @@ static bool lanes_demo(nav_lanes_v2_t *out, uint32_t now)
 static void lanes_update(uint32_t now)
 {
     nav_lanes_v2_t lanes;
-    const uint8_t *raster = nav_bridge_lanes_bitmap(&lane_raster_w, &lane_raster_h, now);
-    if (raster != NULL) {
-        /* Растр приоритетнее структурной панели: он приходит с экрана и
-           повторяет Навигатор один в один, включая типы полос. */
-        uint32_t sig = (uint32_t)lane_raster_w * 131u + (uint32_t)lane_raster_h * 7u;
-        for (int i = 0; i < 16; i++) sig = sig * 33u + raster[i * 97u % (lane_raster_w * lane_raster_h)];
-        lane_raster = raster;
-        vis(lanes_panel, true);
-        if (sig != lane_raster_sig) {
-            lane_raster_sig = sig;
-            lv_obj_invalidate(lanes_panel);
-        }
-#if HUD_CAMS
-        vis(cm_dist, false);
-#endif
-        for (int sd = 0; sd < 2; sd++)
-            for (int i = 0; i < ACC_SEG; i++) vis(acc_sq[sd][i], false);
-        return;
-    }
-    lane_raster = NULL;
     bool show = nav_bridge_lanes(&lanes, now) && lanes.count >= 1;
 #if HUD_DATA_SOURCE == HUD_SRC_FAKE
     if (!show) show = lanes_demo(&lanes, now);
@@ -912,12 +848,12 @@ void    hud_set_tank(uint8_t l)      { g_tank = l < 30 ? 30 : l > 90 ? 90 : l; }
 uint8_t hud_get_tank(void)           { return g_tank; }
 static volatile bool    g_cams_on  = HUD_CAMS_ON;         /* камеры: показ */
 static volatile bool    g_cam_beep = HUD_CAM_BEEP;        /* камеры: сигнал */
-static volatile uint8_t g_cam_src  = HUD_CAM_SRC;         /* камеры: 0 база, 1 телефон, 2 оба */
+static volatile uint8_t g_cam_src  = HUD_CAM_SRC;         /* камеры: 0 база, 1 телефон, 2 оба, 3 авто */
 void    hud_set_cams(bool on)        { g_cams_on = on; }
 bool    hud_get_cams(void)           { return g_cams_on; }
 void    hud_set_cam_beep(bool on)    { g_cam_beep = on; }
 bool    hud_get_cam_beep(void)       { return g_cam_beep; }
-void    hud_set_cam_src(uint8_t src) { g_cam_src = src > 2 ? 0 : src; }
+void    hud_set_cam_src(uint8_t src) { g_cam_src = src > 3 ? 0 : src; }
 uint8_t hud_get_cam_src(void)        { return g_cam_src; }
 static volatile bool    g_anim_on = HUD_ANIM_ON;          /* анимированные стрелки: показ (нужен /arrows.bin) */
 void    hud_set_anim(bool on)        { g_anim_on = on; }
@@ -2051,7 +1987,8 @@ static void menu_refresh(void)
     {
         const char *src = !g_cams_on ? (en ? "off" : "выкл") :
                           g_cam_src == 1 ? (en ? "phone" : "тел.") :
-                          g_cam_src == 2 ? (en ? "both" : "оба") : (en ? "db" : "база");
+                          g_cam_src == 2 ? (en ? "both" : "оба") :
+                          g_cam_src == 3 ? (en ? "auto" : "авто") : (en ? "db" : "база");
         snprintf(buf, sizeof buf, "%s\n%s", en ? "Cameras" : "Камеры", src);
         lv_label_set_text(menu_btn_lbl[B_CAM], buf);
     }
@@ -2263,9 +2200,10 @@ static void menu_btn_cb(lv_event_t *e)
     case B_PSD:     hud_set_psd(!g_psd); break;
     case B_ACCEL:   hud_set_accel_bar(!g_accel); break;
     case B_CAM:
-        if (!g_cams_on) { hud_set_cams(true); hud_set_cam_src(0); }   /* off -> база -> телефон -> оба -> off */
+        if (!g_cams_on) { hud_set_cams(true); hud_set_cam_src(0); }   /* off -> база -> телефон -> оба -> авто -> off */
         else if (g_cam_src == 0) hud_set_cam_src(1);
         else if (g_cam_src == 1) hud_set_cam_src(2);
+        else if (g_cam_src == 2) hud_set_cam_src(3);
         else hud_set_cams(false);
         break;
     case B_CBEEP:   hud_set_cam_beep(!g_cam_beep); break;
