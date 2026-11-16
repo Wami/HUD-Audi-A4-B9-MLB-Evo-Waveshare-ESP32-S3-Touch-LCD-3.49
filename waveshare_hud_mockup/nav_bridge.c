@@ -42,6 +42,11 @@ static void set_distance(uint32_t meters, uint32_t *x10, uint8_t *unit)
    to NAV_BRIDGE_BAR_FAR_M. Same convention as BAP 0x12 (HUD_ANIM_BAR_INVERT). */
 #define NAV_BRIDGE_BAR_FAR_M 1000u
 
+/* How long a drawn lane row survives a failed gate in nav_bridge_lanes(): the
+   sender pushes a snapshot four times a second, so half a second of silence is
+   a hiccup, not a junction. */
+#define NAV_LANES_GRACE_MS 600u
+
 static uint8_t bar_from_distance(uint32_t meters)
 {
     if (meters >= NAV_BRIDGE_BAR_FAR_M) return 100;
@@ -240,16 +245,45 @@ uint16_t nav_bridge_lane_mask(uint16_t mask, uint8_t kind)
 
 bool nav_bridge_lanes(nav_lanes_v2_t *out, uint32_t now_ms)
 {
+    /* The panel is the only widget that disappears the moment the gate below
+       fails: the maneuver, the ETA and the speed limit keep their last values,
+       lanes do not. A single failed copy — the GATT link reports a momentary
+       disconnect, or one snapshot is missed — therefore showed up as a blink of
+       the panel while everything else stayed. Hold the last drawn row for a
+       short grace, so only a real absence (route over, junction passed) hides
+       it. */
+    static nav_lanes_v2_t held;
+    static uint32_t held_ms;
+    static bool held_valid;
+
     nav_state_t state;
-    if (!nav_server_copy(&state)) return false;
-    if (!nav_proto_state_fresh(&state, now_ms)) return false;
-    const nav_session_t *session = &state.snapshot.session;
-    if (!session->present) return false;
-    if (session->mode == NAV_MODE_IDLE) return false;
-    const nav_lanes_v2_t *lanes = &state.snapshot.lanes_display;
-    if (!lanes->present || lanes->count == 0) return false;
-    if (out != NULL) *out = *lanes;
-    return true;
+    bool copied = nav_server_copy(&state);
+    if (copied && nav_proto_state_fresh(&state, now_ms))
+    {
+        const nav_session_t *session = &state.snapshot.session;
+        const nav_lanes_v2_t *lanes = &state.snapshot.lanes_display;
+        if (session->present && session->mode != NAV_MODE_IDLE &&
+            lanes->present && lanes->count > 0)
+        {
+            held = *lanes;
+            held_ms = now_ms;
+            held_valid = true;
+            if (out != NULL) *out = held;
+            return true;
+        }
+        /* A fresh snapshot that says "no lanes" or "idle" is an answer, not a
+           hiccup: hide at once. */
+        held_valid = false;
+        return false;
+    }
+
+    if (held_valid && (uint32_t)(now_ms - held_ms) <= NAV_LANES_GRACE_MS)
+    {
+        if (out != NULL) *out = held;
+        return true;
+    }
+    held_valid = false;
+    return false;
 }
 
 /* The maneuver after the current one (G14). Freshness and the session gate are

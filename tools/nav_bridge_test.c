@@ -21,6 +21,8 @@ static nav_state_t g_state;
 static bool g_connected;
 static uint32_t g_now;
 
+static void nav_server_set_connected(bool connected) { g_connected = connected; }
+
 /* Stub for the real GATT server copy. The test controls the decoded state. */
 bool nav_server_copy(nav_state_t *out)
 {
@@ -430,6 +432,17 @@ int main(void)
         reset_state(1000);
         feed("lanes_v2_compound", 1000);
         CHECK(!nav_bridge_lanes(&lanes, 20000), "lanes: stale snapshot cleared");
+
+        /* A dropped link or one missed snapshot must not blink the panel: the row
+           is held briefly, then a real absence hides it. */
+        reset_state(1000);
+        feed("lanes_v2_compound", 1000);
+        CHECK(nav_bridge_lanes(&lanes, 1000), "lanes: held row starts drawn");
+        nav_server_set_connected(false);
+        CHECK(nav_bridge_lanes(&lanes, 1300), "lanes: row survives a short link drop");
+        CHECK(lanes.count == 2, "lanes: held row keeps its cells");
+        CHECK(!nav_bridge_lanes(&lanes, 1700), "lanes: row hidden after the grace");
+        nav_server_set_connected(true);
     }
 
     /* G15/G16 through the bridge: stored like the drawn groups, with the same
