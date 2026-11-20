@@ -89,9 +89,10 @@ extern "C" {
    под ход машинки впереди по дистанции (MQB, ACC_Abstandsindex).
    ACC_PAD должен совпадать с TRAVEL в tools/gen_hud_images.py. */
 #define ACC_PAD      60
-/* Ближнее положение машины впереди поднято на ACC_LEAD_LIFT, чтобы крупная
-   машина не наезжала на дуги радара: видимый ход по вертикали — 30 px. */
-#define ACC_LEAD_LIFT 30
+/* Ближнее положение машины впереди поднято на ACC_LEAD_LIFT, чтобы машина
+   не наезжала на дуги радара: видимый ход по вертикали — 39 px, ближний низ
+   почти касается дуг (они опущены на 2 px ниже, см. cams/assist build). */
+#define ACC_LEAD_LIFT 21
 /* MQB: положение машинки впереди по ACC_Abstandsindex — условные единицы
    (не метры!): меньше = ближе. Шкала выпуклая (степенная), откалибрована
    по точкам: 20 -> 0 px, 500 -> 15 px, 1021 -> ACC_PAD px. */
@@ -118,14 +119,16 @@ extern "C" {
 #define SIGN_OVERLAP  15
 #define SIGN_Y        38
 /* Камера: знак ограничения остаётся сверху (как обычный знак),
-   значок камеры и дистанция — отдельной строкой под цифрами скорости, левее. */
+   значок камеры и дистанция — отдельной строкой под цифрами скорости, вплотную
+   справа от контейнера ACC/LKA (assist_box: x = LX + 10, ширина 96), чтобы не
+   заходить на панель полос. */
 #define CAM_X        (SPEED_TXT_X - 40)   /* левый край знака камеры (154) */
 #define CAM_Y        38                    /* по центру цифр скорости (центр 70) */
 #define CAM_EYE_W     38   /* img_cam_icon */
 #define CAM_EYE_H     29
-#define CAM_EYE_X    (CAM_X + (SIGN_D - CAM_EYE_W) / 2)   /* по центру cm_lim (167, центр 186) */
-#define CAM_EYE_Y    118
-#define CAM_DIST_X   (CAM_EYE_X + CAM_EYE_W + 4)   /* справа от значка камеры (209) */
+#define CAM_EYE_X    (10 + 96)             /* правый край assist_box (106) */
+#define CAM_EYE_Y    114                    /* поднят: низ значка выровнен с cm_dist, снизу числу ACC */
+#define CAM_DIST_X   (CAM_EYE_X + CAM_EYE_W + 4)   /* справа от значка камеры (148) */
 #define CAM_DIST_Y   121
 #define NAV_X        448   /* левый край области навигации 192 px            */
 #define NAV_TOP_Y    1     /* верх строки дистанции/следующего манёвра       */
@@ -1380,10 +1383,10 @@ static void hud_update_cb(lv_timer_t *t)
     vis(as_arcs, arcs);
     if (arcs) set_img_color(as_arcs, acc_col);
 
-    /* Капот своей машины — всегда нейтральный серый (состояние показывают
-       машина впереди, дуги и полосы), заливка с затемнением кпереди. */
+    /* Капот своей машины — виден всегда (нейтральный серый): состояние показывают
+       машина впереди, дуги и полосы, заливка с затемнением кпереди. */
     uint32_t own_col = C_HOOD;
-    vis(as_own, acc_on || obj);             /* ACC, опасное сближение или цель впереди (MQB) */
+    vis(as_own, true);
     set_img_color(as_own, own_col);
 
     /* Side Assist: машина сбоку — полоска этой стороны красная (поверх цвета LKA),
@@ -1392,7 +1395,6 @@ static void hud_update_cb(lv_timer_t *t)
 #if HUD_SWA
     if (d.valid & V_SWA) { swa_i = d.swa_info; swa_w = d.swa_warn; }
 #endif
-    bool swa_any = (swa_i | swa_w) != 0;
 
     for (int side = 0; side < 2; side++) {
         lv_obj_t *ln = side ? as_line_r : as_line_l;
@@ -1421,8 +1423,7 @@ static void hud_update_cb(lv_timer_t *t)
         if (show) set_img_color(ln, col);
         vis(ln, show);
     }
-    if (swa_any) vis(as_own, true);                       /* своя машина — для понятности, где «сбоку» */
-    vis(assist_box, acc_on || lines || obj || swa_any);
+    vis(assist_box, true);                   /* контейнер прозрачный: виден всегда, скрыты только его элементы */
 
 #if HUD_SWA && HUD_SWA_BEEP
     {   /* звук: на появлении предупреждения и дальше раз в HUD_SWA_BEEP_REPEAT_MS */
@@ -2606,7 +2607,7 @@ void build_hud_mockup(void)
     lv_obj_clear_flag(assist_box, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     as_line_l = car_img(assist_box, &img_assist_line_l, ASSIST_LINE_L_X, ASSIST_LINE_L_Y, C_GREEN);
     as_line_r = car_img(assist_box, &img_assist_line_r, ASSIST_LINE_R_X, ASSIST_LINE_R_Y, C_GREEN);
-    as_arcs   = car_img(assist_box, &img_assist_arcs,   ASSIST_ARCS_X,   ASSIST_ARCS_Y   + ACC_PAD + 4, C_GREEN);
+    as_arcs   = car_img(assist_box, &img_assist_arcs,   ASSIST_ARCS_X,   ASSIST_ARCS_Y   + ACC_PAD + 6, C_GREEN);
     as_front  = car_img(assist_box, &img_assist_front_0, ASSIST_FRONT_0_X, ASSIST_FRONT_0_Y + ACC_PAD - ACC_LEAD_LIFT, C_GREEN);
     /* Фото впереди идёт в своих цветах: перекраска только оттенком в
        нештатных состояниях (см. update), по умолчанию — без неё.
@@ -2614,7 +2615,8 @@ void build_hud_mockup(void)
     lv_obj_set_style_img_recolor_opa(as_front, LV_OPA_TRANSP, 0);
     lv_img_set_pivot(as_front, img_assist_front_0.header.w / 2, 0);
     as_own    = car_img(assist_box, &img_assist_own,    ASSIST_OWN_X,    ASSIST_OWN_Y    + ACC_PAD, C_GREEN);
-    lv_obj_add_flag(assist_box, LV_OBJ_FLAG_HIDDEN);
+    /* контейнер не скрываем: as_own (капот) виден всегда, остальные элементы
+       скрываются/показываются по отдельности в update */
 
     /* Стрелка (заглушка текстом) */
     /* Стрелка навигации: картинка (hud_nav_images, 4-бит маски) + дистанция
@@ -2629,6 +2631,7 @@ void build_hud_mockup(void)
     lv_obj_set_size(arrow_ph, 192, 167);
     lv_obj_set_pos(arrow_ph, NAV_X, 5);
     lv_obj_clear_flag(arrow_ph, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(arrow_ph, LV_OBJ_FLAG_OVERFLOW_VISIBLE);   /* nav_dist_lbl выходит над контейнером до y=0 */
     arrow_road = car_img(arrow_ph, nav_big.turn[0].road, nav_big.turn[0].rx, nav_big.turn[0].ry, C_NAV_ROAD);   /* под стрелкой */
     lv_obj_add_flag(arrow_road, LV_OBJ_FLAG_HIDDEN);
     arrow_img = car_img(arrow_ph, nav_big.turn[0].img, nav_big.turn[0].x, nav_big.turn[0].y, C_NAV_ARROW);
@@ -2647,7 +2650,7 @@ void build_hud_mockup(void)
     lv_obj_set_style_text_color(nav_dist_lbl, lv_color_white(), 0);
     lv_obj_set_style_text_align(nav_dist_lbl, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_width(nav_dist_lbl, 192);
-    lv_obj_set_pos(nav_dist_lbl, 0, NAV_TOP_Y);          /* сверху, над стрелкой */
+    lv_obj_set_pos(nav_dist_lbl, 0, -5);   /* до упора вверх: arrow_ph стоит на y=5, строка ложится в y=0 */
     lv_obj_add_flag(nav_dist_lbl, LV_OBJ_FLAG_HIDDEN);
     exit_lbl = lv_label_create(arrow_ph);
     lv_label_set_text(exit_lbl, "");
@@ -2865,20 +2868,21 @@ void build_hud_mockup(void)
     lv_obj_set_pos(tank_lbl, SPEED_X + 20, 1);                 /* базовая линия — как у режима КП */
     lv_obj_add_flag(tank_lbl, LV_OBJ_FLAG_HIDDEN);
 
-    /* ACC set-speed: значок и число — справа, под лимитом камеры (cm_lim, центр x=186);
-       acc_speed_lbl (ширина ~36) центрируется по нему: 186-18 = 168. */
-    acc_dot = car_img(scr, &img_acc_set, RX + 70, 145, C_GREEN);
+    /* ACC set-speed: значок и число — справа, под лимитом камеры (cm_lim, центр x=186).
+       Число набрано hud_font_nav (line-height 26, как nav_dist_lbl): «120» — ~67 px,
+       поэтому пара сдвинута влево, чтобы правый край не заходил на панель полос (LANES_X=210). */
+    acc_dot = car_img(scr, &img_acc_set, RX + 45, 145, C_GREEN);
     lv_obj_add_flag(acc_dot, LV_OBJ_FLAG_HIDDEN);
 
     acc_speed_lbl = lv_label_create(scr);
     lv_label_set_text(acc_speed_lbl, "");
-    lv_obj_set_style_text_font(acc_speed_lbl, &hud_font_small, 0);
+    lv_obj_set_style_text_font(acc_speed_lbl, &hud_font_nav, 0);
     lv_obj_set_style_text_color(acc_speed_lbl, lv_color_hex(0xaaaaaa), 0);
-    lv_obj_set_pos(acc_speed_lbl, RX + 104, 150);
+    lv_obj_set_pos(acc_speed_lbl, RX + 79, 146);
     lv_obj_add_flag(acc_speed_lbl, LV_OBJ_FLAG_HIDDEN);
 
     /* Лимитер — надпись LIM под значком ACC (тот же столбец, по центру его высоты) */
-    lim_icon = car_img(scr, &img_limiter, RX + 70, 152, 0xffffff);
+    lim_icon = car_img(scr, &img_limiter, RX + 45, 152, 0xffffff);
     lv_obj_add_flag(lim_icon, LV_OBJ_FLAG_HIDDEN);
 
     /* Режим пробки — справа от скорости ACC */

@@ -646,13 +646,13 @@ def build_elements(L: Layout) -> list[dict]:
     add(R("as_line_r", ru="Правая линия полосы", kind="lane", layer="acc", z=21))
     add(R("as_arcs", ru="Дуги радара ACC", kind="arcs", layer="acc", z=22))
     add(R("as_front", ru="Машина впереди (ACC)", kind="car_front", layer="acc", z=23,
-          dynamic="движется вверх до 30 px и плавно уменьшается (zoom), не заходя на дуги"))
+          dynamic="движется вверх до 39 px и плавно уменьшается (zoom); в ближнем положении низ машины в 1 px от дуг"))
     add(R("as_own", ru="Своя машина в ACC", kind="car_own", layer="acc", z=24))
 
     add(R("acc_dot", ru="Значок заданной скорости ACC", kind="icon_acc_set",
           layer="acc", z=25))
     add(R("acc_speed_lbl", ru="Заданная скорость ACC", kind="text", layer="acc", z=26,
-          sample="120", font=18, color="#aaaaaa", w=36))
+          sample="120", font=26, color="#aaaaaa", w=67))
     add(R("lim_icon", ru="Значок лимитера", kind="icon_lim", layer="limiter", z=25))
     # jam_icon скрыт в прошивке (не показываем в карте)
 

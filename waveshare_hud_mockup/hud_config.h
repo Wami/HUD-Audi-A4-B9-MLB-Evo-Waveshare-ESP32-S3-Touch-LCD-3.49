@@ -35,7 +35,7 @@
 #ifndef HUD_PLATFORM
 #define HUD_PLATFORM         HUD_PLATFORM_MQB   /* ← по умолчанию MLB-Evo / default: MLB-Evo */
 #endif
-#define HUD_DATA_SOURCE      HUD_SRC_BLE
+#define HUD_DATA_SOURCE      HUD_SRC_FAKE
 #define HUD_AUTO_CAN_HOLD_MS 1000   /* AUTO: столько без кадров по CAN — переходим на BLE */
 
 /* GATT-сервер для телефонного канала навигации (protocol/spec.md v1).
@@ -270,7 +270,7 @@
 /* Обводка цифр скорости: цвет (0xRRGGBB) и толщина в px, 1..6. Толщина задаёт
    смещение восьми копий текста вокруг цифр (по осям ±N, по диагоналям ~2N/3). */
 #define HUD_OVERSPEED_COLOR       0xff1a1a
-#define HUD_OVERSPEED_WIDTH_PX    3
+#define HUD_OVERSPEED_WIDTH_PX    4
 /* Знак ограничения мигает розовым, пока приборка предупреждает о превышении знака
    (VZE_Warnung_Verkehrszeichen_1) — повторяет мигающий знак с «!» на приборке.
    1 — мигает (по умолчанию), 0 — знак остаётся белым. */

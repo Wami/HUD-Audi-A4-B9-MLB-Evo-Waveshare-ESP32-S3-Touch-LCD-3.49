@@ -119,8 +119,8 @@ def car_outline(d, cx, top, w, h, t, erase=False, taper=0.0):
 # значком; должна совпадать с ACC_PAD в hud_mockup.c.
 AW, AH = 96, 65
 TRAVEL = 60
-LEAD_LIFT = 30          # ближнее положение машины впереди (ACC_LEAD_LIFT в hud_mockup.c)
-ARC_DY = 4              # сдвиг дуг вниз (в hud_mockup.c: ASSIST_ARCS_Y + ACC_PAD + 4)
+LEAD_LIFT = 21          # ближнее положение машины впереди (ACC_LEAD_LIFT в hud_mockup.c)
+ARC_DY = 6              # сдвиг дуг вниз (в hud_mockup.c: ASSIST_ARCS_Y + ACC_PAD + 6)
 BLOCK_H = AH + TRAVEL
 
 # Машина впереди из фото (tools/icons/front_car.png) либо контуром, если файла нет.
