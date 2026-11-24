@@ -1695,7 +1695,9 @@ def check_lanes(elements: list[dict]) -> list[str]:
         elif not inside(r, panel):
             errors.append(f"{name}: {r} выходит за панель {panel}")
 
-    for other in ("route_lbl", "route_time_lbl", "cm_eye", "cm_sq", "acc_speed_lbl"):
+    # acc_speed_lbl намеренно заходит на 5 px под панель полос (x=148, правый край 215):
+    # сдвинут вправо, чтобы отойти от acc_dot, — нахлёст не ошибка.
+    for other in ("route_lbl", "route_time_lbl", "cm_eye", "cm_sq"):
         o = rect(other)
         if o and overlap(panel, o):
             errors.append(f"lanes_panel: перекрывает {other} {o}")

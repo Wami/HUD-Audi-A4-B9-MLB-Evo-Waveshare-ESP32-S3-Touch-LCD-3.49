@@ -2869,8 +2869,8 @@ void build_hud_mockup(void)
     lv_obj_add_flag(tank_lbl, LV_OBJ_FLAG_HIDDEN);
 
     /* ACC set-speed: значок и число — справа, под лимитом камеры (cm_lim, центр x=186).
-       Число набрано hud_font_nav (line-height 26, как nav_dist_lbl): «120» — ~67 px,
-       поэтому пара сдвинута влево, чтобы правый край не заходил на панель полос (LANES_X=210). */
+       Число набрано hud_font_nav (line-height 26, как nav_dist_lbl): «120» — ~67 px;
+       правый край — 215, на 5 px заходит на панель полос (LANES_X=210). */
     acc_dot = car_img(scr, &img_acc_set, RX + 45, 145, C_GREEN);
     lv_obj_add_flag(acc_dot, LV_OBJ_FLAG_HIDDEN);
 
@@ -2878,7 +2878,7 @@ void build_hud_mockup(void)
     lv_label_set_text(acc_speed_lbl, "");
     lv_obj_set_style_text_font(acc_speed_lbl, &hud_font_nav, 0);
     lv_obj_set_style_text_color(acc_speed_lbl, lv_color_hex(0xaaaaaa), 0);
-    lv_obj_set_pos(acc_speed_lbl, RX + 79, 146);
+    lv_obj_set_pos(acc_speed_lbl, RX + 84, 146);
     lv_obj_add_flag(acc_speed_lbl, LV_OBJ_FLAG_HIDDEN);
 
     /* Лимитер — надпись LIM под значком ACC (тот же столбец, по центру его высоты) */
